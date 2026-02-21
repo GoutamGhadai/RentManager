@@ -1,0 +1,1671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RentManager Pro</title>
+    
+    <!-- Tailwind CSS (via CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {}
+            }
+        }
+    </script>
+
+    <!-- Babel for in-browser JSX compilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        /* Custom scrollbar hiding utilities */
+        .hide-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .hide-scrollbar {
+            -ms-overflow-style: none;  /* IE and Edge */
+            scrollbar-width: none;  /* Firefox */
+        }
+    </style>
+</head>
+<body class="bg-gray-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 transition-colors duration-300">
+    <div id="root"></div>
+
+    <!-- Application Code -->
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useRef } from 'https://esm.sh/react@18.2.0';
+        import { createRoot } from 'https://esm.sh/react-dom@18.2.0/client';
+        import { 
+          Users, Home, DollarSign, BarChart3, Settings, LogOut, 
+          Plus, Search, UserPlus, AlertCircle, CheckCircle, 
+          Building, Moon, Sun, Menu, X, MapPin, Trash2,
+          Phone, MessageSquare, Clock, Calendar, Bell, PlusCircle,
+          Edit2, Save, XCircle, AlertTriangle, ChevronDown, Briefcase,
+          ArrowLeft, TrendingUp, TrendingDown, Wallet, Check, ChevronLeft, ChevronRight,
+          Landmark, Activity
+        } from 'https://esm.sh/lucide-react@0.292.0';
+
+        // --- HELPERS ---
+        const NUMBER_TO_ORDINAL = [
+            'GROUND', 'FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH', 
+            'SIXTH', 'SEVENTH', 'EIGHTH', 'NINTH', 'TENTH', 'ELEVENTH', 'TWELFTH'
+        ];
+
+        const getFloorName = (index) => {
+            if (index >= 0 && index < NUMBER_TO_ORDINAL.length) {
+                return `${NUMBER_TO_ORDINAL[index]} FLOOR`;
+            }
+            return `${index}TH FLOOR`;
+        };
+
+        const getMonthsList = (year) => {
+            const months = [];
+            for (let i = 0; i < 12; i++) {
+                const d = new Date(year, i, 1);
+                months.push(d.toLocaleString('en-US', { month: 'long', year: 'numeric' }));
+            }
+            return months;
+        };
+
+        const OWNER_COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#06b6d4', '#8b5cf6', '#10b981']; 
+
+        // --- CONSTANTS & DEFAULTS ---
+        const INITIAL_FLOORS_DEFAULT = [
+          { id: 2, name: 'SECOND FLOOR', units: ['UNIT 2'] },
+          { id: 0, name: 'GROUND FLOOR', units: ['GROUND'] },
+        ];
+
+        const INITIAL_TENANTS_DEFAULT = [];
+
+        const INITIAL_TENANT_STATE = { 
+          name: '', age: '', mobile: '', address: '', 
+          floor: 'GROUND FLOOR', unit: 'GROUND', rentAmount: '', 
+          advanceAmount: '', 
+          leaseStart: '', leaseEnd: '',
+          rentRevisions: []
+        };
+
+        const INITIAL_OWNER_STATE = { name: '', floorIds: [] };
+        const INITIAL_TRANSACTION_STATE = { purpose: '', type: 'DEBIT', amount: '', date: new Date().toISOString().split('T')[0] };
+        const INITIAL_USER_STATE = { name: '', username: '', password: '', role: 'viewer' };
+        const INITIAL_RECORD_STATE = { rent: '', electricity: '', water: '', meter: '', mode: 'ONLINE', date: new Date().toISOString().split('T')[0] };
+
+        const PROTECTED_FLOORS = ['GROUND FLOOR', 'SECOND FLOOR'];
+
+        // --- UTILS ---
+        const formatCurrency = (amount) => {
+          return new Intl.NumberFormat('en-IN', {
+            style: 'currency',
+            currency: 'INR',
+            maximumFractionDigits: 0
+          }).format(amount);
+        };
+
+        const formatDate = (dateString) => {
+          if (!dateString) return '-';
+          return new Date(dateString).toLocaleDateString('en-IN', { 
+            day: 'numeric', month: 'short', year: 'numeric' 
+          });
+        };
+
+        const getGreeting = () => {
+            const hour = new Date().getHours();
+            if (hour < 12) return 'Good Morning';
+            if (hour < 18) return 'Good Afternoon';
+            return 'Good Evening';
+        };
+
+        const isOwner = (t) => t.id.startsWith('owner-');
+
+        const getRentForDate = (tenant, targetDate) => {
+            if (!tenant.rentRevisions || tenant.rentRevisions.length === 0) return Number(tenant.rentAmount) || 0;
+            
+            // Sort revisions descending by date
+            const sortedRevisions = [...tenant.rentRevisions]
+                .filter(r => r.effectiveDate && r.amount)
+                .sort((a, b) => new Date(b.effectiveDate + '-01') - new Date(a.effectiveDate + '-01'));
+                
+            for (let rev of sortedRevisions) {
+                const revDate = new Date(rev.effectiveDate + '-01');
+                if (targetDate.getFullYear() > revDate.getFullYear() || 
+                   (targetDate.getFullYear() === revDate.getFullYear() && targetDate.getMonth() >= revDate.getMonth())) {
+                    return Number(rev.amount);
+                }
+            }
+            return Number(tenant.rentAmount) || 0;
+        };
+
+        const getCurrentRent = (tenant) => {
+            return getRentForDate(tenant, new Date());
+        };
+
+        // --- PREMIUM UI COMPONENTS ---
+
+        // Animated Number Roll-up
+        const AnimatedNumber = ({ value, formatter = (v) => v, duration = 1200 }) => {
+            const [display, setDisplay] = useState(0);
+            useEffect(() => {
+                let start = null;
+                const finalVal = Number(value) || 0;
+                const animate = (timestamp) => {
+                    if (!start) start = timestamp;
+                    const progress = Math.min((timestamp - start) / duration, 1);
+                    const easeOut = 1 - Math.pow(1 - progress, 4); // easeOutQuart
+                    setDisplay(finalVal * easeOut);
+                    if (progress < 1) window.requestAnimationFrame(animate);
+                };
+                window.requestAnimationFrame(animate);
+            }, [value, duration]);
+            return <>{formatter(display)}</>;
+        };
+
+        // Floating Label Input
+        const FloatingInput = ({ label, id, isDark, multiline, ...props }) => {
+            const InputComponent = multiline ? "textarea" : "input";
+            return (
+                <div className="relative w-full">
+                    <InputComponent
+                        id={id || label}
+                        {...props}
+                        placeholder=" "
+                        className={`peer w-full px-3 pt-5 pb-2 rounded-xl border outline-none bg-transparent transition-all focus:ring-2 ${isDark ? 'border-slate-700 focus:border-indigo-500 focus:ring-indigo-500/20 text-white' : 'border-gray-300 focus:border-indigo-500 focus:ring-indigo-500/20 text-gray-900'} ${props.className || ''} ${multiline ? 'resize-none h-24' : ''}`}
+                    />
+                    <label htmlFor={id || label} className={`absolute left-3 top-2 text-[10px] font-bold uppercase tracking-wider opacity-60 transition-all pointer-events-none peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-sm peer-placeholder-shown:normal-case peer-focus:top-1.5 peer-focus:text-[10px] peer-focus:uppercase peer-focus:text-indigo-500`}>
+                        {label}
+                    </label>
+                </div>
+            );
+        };
+
+        // Custom Glassmorphic Select
+        const CustomSelect = ({ label, value, options, onChange, isDark, disabled = false }) => {
+            const [isOpen, setIsOpen] = useState(false);
+            const ref = useRef(null);
+            useEffect(() => {
+                const handleClickOutside = (e) => { if (ref.current && !ref.current.contains(e.target)) setIsOpen(false); };
+                document.addEventListener('mousedown', handleClickOutside);
+                return () => document.removeEventListener('mousedown', handleClickOutside);
+            }, []);
+            const selectedLabel = options.find(o => o.value === value)?.label || value || " ";
+            
+            return (
+                <div className={`relative w-full ${disabled ? 'opacity-50 pointer-events-none' : ''}`} ref={ref}>
+                    <div 
+                        className={`w-full px-3 pt-5 pb-2 rounded-xl border outline-none bg-transparent transition-all cursor-pointer flex justify-between items-center ${isDark ? 'border-slate-700' : 'border-gray-300'} ${isOpen ? (isDark ? 'border-indigo-500 ring-2 ring-indigo-500/20' : 'border-indigo-500 ring-2 ring-indigo-500/20') : ''}`}
+                        onClick={() => setIsOpen(!isOpen)}
+                    >
+                        <span className="truncate text-sm">{selectedLabel}</span>
+                        <ChevronDown size={14} className={`transition-transform duration-200 opacity-50 ${isOpen ? 'rotate-180' : ''}`} />
+                    </div>
+                    <label className={`absolute left-3 top-1.5 text-[10px] font-bold uppercase tracking-wider opacity-60 pointer-events-none transition-colors ${isOpen ? 'text-indigo-500' : ''}`}>{label}</label>
+                    
+                    {isOpen && (
+                        <div className={`absolute top-full mt-2 left-0 right-0 z-[100] rounded-xl border shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-100 ${isDark ? 'bg-slate-800/95 border-slate-700 backdrop-blur-xl' : 'bg-white/95 border-gray-200 backdrop-blur-xl'}`}>
+                            <div className="max-h-48 overflow-y-auto py-1">
+                                {options.map((opt, i) => (
+                                    <div 
+                                        key={i} 
+                                        className={`px-4 py-2.5 cursor-pointer text-sm transition-colors hover:bg-indigo-500/10 ${value === opt.value ? 'bg-indigo-500/20 text-indigo-500 font-bold' : ''} ${opt.className || ''}`}
+                                        onClick={() => { onChange(opt.value); setIsOpen(false); }}
+                                    >
+                                        {opt.label}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        // Toast Container
+        const ToastContainer = ({ toasts, removeToast }) => {
+            return (
+                <div className="fixed top-6 right-6 z-[100] flex flex-col gap-3 pointer-events-none">
+                    {toasts.map((toast) => (
+                        <div 
+                            key={toast.id} 
+                            className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl shadow-2xl border backdrop-blur-md animate-in slide-in-from-right-full duration-300 ${
+                                toast.type === 'success' 
+                                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400 bg-white/90 dark:bg-slate-900/90' 
+                                : 'bg-red-500/10 border-red-500/20 text-red-600 dark:text-red-400 bg-white/90 dark:bg-slate-900/90'
+                            }`}
+                        >
+                            <div className={`p-1 rounded-full ${toast.type === 'success' ? 'bg-emerald-500' : 'bg-red-500'} text-white`}>
+                                {toast.type === 'success' ? <Check size={14} strokeWidth={3} /> : <X size={14} strokeWidth={3} />}
+                            </div>
+                            <div className="text-sm font-semibold pr-4">{toast.message}</div>
+                            <button onClick={() => removeToast(toast.id)} className="ml-auto opacity-50 hover:opacity-100"><X size={14}/></button>
+                        </div>
+                    ))}
+                </div>
+            );
+        };
+
+        // Confirmation Modal
+        const ConfirmationModal = ({ isOpen, message, onConfirm, onCancel, isDark }) => {
+            if (!isOpen) return null;
+            return (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+                    <div className={`w-full max-w-sm p-6 rounded-2xl shadow-2xl border ${isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-gray-200 text-gray-900'}`}>
+                        <div className="flex flex-col items-center text-center gap-4">
+                            <div className="w-12 h-12 rounded-full bg-red-500/10 text-red-500 flex items-center justify-center border border-red-500/20">
+                                <AlertTriangle size={24} />
+                            </div>
+                            <div>
+                                <h3 className="text-lg font-bold">Confirm Action</h3>
+                                <p className="text-sm opacity-60 mt-1">{message}</p>
+                            </div>
+                            <div className="flex w-full gap-3 mt-4">
+                                <button onClick={onCancel} className={`flex-1 py-2.5 rounded-xl font-medium border transition-colors ${isDark ? 'border-slate-700 hover:bg-slate-800' : 'border-gray-200 hover:bg-gray-50'}`}>
+                                    Cancel
+                                </button>
+                                <button onClick={onConfirm} className="flex-1 py-2.5 rounded-xl font-medium bg-red-500 text-white hover:bg-red-600 shadow-lg shadow-red-500/20 transition-all active:scale-95">
+                                    Delete
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // Owner Financial Chart
+        const OwnerFinancialChart = ({ transactions, owners, isDark }) => {
+            const [activeOwnerIds, setActiveOwnerIds] = useState([]);
+            const [hoverData, setHoverData] = useState(null);
+
+            useEffect(() => {
+                if (owners.length > 0) setActiveOwnerIds(owners.map(o => o.id));
+            }, [owners.length]);
+
+            const handleLegendClick = (id) => {
+                if (activeOwnerIds.length === owners.length) setActiveOwnerIds([id]);
+                else if (activeOwnerIds.includes(id) && activeOwnerIds.length === 1) setActiveOwnerIds(owners.map(o => o.id));
+                else if (activeOwnerIds.includes(id)) setActiveOwnerIds(activeOwnerIds.filter(oid => oid !== id));
+                else setActiveOwnerIds([...activeOwnerIds, id]);
+            };
+            
+            const allDates = transactions.map(t => new Date(t.date).getTime());
+            let startDate = new Date();
+            startDate.setHours(0, 0, 0, 0);
+
+            if (allDates.length > 0) {
+                startDate = new Date(Math.min(...allDates));
+                startDate.setHours(0, 0, 0, 0);
+            } else {
+                startDate.setDate(startDate.getDate() - 7); 
+            }
+
+            let endDate = new Date(); 
+            endDate.setHours(23, 59, 59, 999);
+            
+            if (startDate.getTime() >= new Date().setHours(0,0,0,0) - (86400000 * 2)) {
+               startDate = new Date();
+               startDate.setDate(startDate.getDate() - 6);
+               startDate.setHours(0,0,0,0);
+            }
+
+            const minTime = startDate.getTime();
+            const maxTime = endDate.getTime();
+            const totalDays = Math.ceil((maxTime - minTime) / (1000 * 60 * 60 * 24));
+
+            const chartData = owners.map(owner => {
+                const ownerTxns = transactions.filter(t => t.ownerId === owner.id);
+                let currentBalance = ownerTxns
+                    .filter(t => new Date(t.date).getTime() < minTime)
+                    .reduce((acc, t) => t.type === 'CREDIT' ? acc + Number(t.amount) : acc - Number(t.amount), 0);
+                const points = [];
+                for (let i = 0; i <= totalDays; i++) {
+                    const currentDayStart = minTime + (i * 86400000);
+                    const currentDayEnd = currentDayStart + 86399999;
+                    const dailyTxns = ownerTxns.filter(t => {
+                        const tTime = new Date(t.date).getTime();
+                        return tTime >= currentDayStart && tTime <= currentDayEnd;
+                    });
+                    dailyTxns.forEach(t => currentBalance += t.type === 'CREDIT' ? Number(t.amount) : -Number(t.amount));
+                    points.push({ date: currentDayEnd, balance: currentBalance });
+                }
+                return { ownerId: owner.id, points };
+            });
+
+            const visibleData = chartData.filter(d => activeOwnerIds.includes(d.ownerId));
+            const allBalances = visibleData.flatMap(d => d.points.map(p => p.balance));
+            
+            let maxY = Math.max(...allBalances);
+            let minY = Math.min(...allBalances);
+            if (maxY === -Infinity) { maxY = 1000; minY = 0; }
+            if (maxY === minY) { maxY += 1000; minY -= 0; }
+
+            const rangeY = maxY - minY;
+            maxY += rangeY * 0.1;
+            minY -= rangeY * 0.1;
+
+            const height = 300;
+            const width = 800;
+            const padding = { top: 20, bottom: 30, left: 50, right: 20 };
+            const chartW = width - padding.left - padding.right;
+            const chartH = height - padding.top - padding.bottom;
+            const timeRange = maxTime - minTime;
+            const getX = (t) => padding.left + ((t - minTime) / timeRange) * chartW;
+            const getY = (v) => height - padding.bottom - ((v - minY) / (maxY - minY)) * chartH;
+
+            const ticks = [0, 0.25, 0.5, 0.75, 1];
+            const tickInterval = Math.max(1, Math.ceil(totalDays / 7));
+            const dateTicks = [];
+            for(let i=0; i<=totalDays; i += tickInterval) { dateTicks.push(minTime + (i * 86400000)); }
+
+            return (
+                <div className="w-full overflow-x-auto pb-2">
+                    <div className="min-w-[600px]">
+                        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto select-none">
+                            <defs>
+                                {owners.map((owner, i) => {
+                                    const color = OWNER_COLORS[i % OWNER_COLORS.length];
+                                    return (
+                                        <linearGradient id={`grad-${owner.id}`} x1="0" y1="0" x2="0" y2="1" key={owner.id}>
+                                            <stop offset="0%" stopColor={color} stopOpacity="0.3" />
+                                            <stop offset="100%" stopColor={color} stopOpacity="0.0" />
+                                        </linearGradient>
+                                    );
+                                })}
+                            </defs>
+
+                            {/* Y-Axis */}
+                            {ticks.map(t => {
+                                const val = minY + (t * (maxY - minY));
+                                const y = getY(val);
+                                return (
+                                    <g key={t}>
+                                        <line x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke={isDark ? "#374151" : "#e5e7eb"} strokeWidth="1" strokeDasharray="4 4" />
+                                        <text x={padding.left - 10} y={y + 4} textAnchor="end" className="text-[10px] fill-gray-400 font-mono">
+                                            {Math.abs(val) >= 1000 ? (val / 1000).toFixed(1) + 'k' : val.toFixed(0)}
+                                        </text>
+                                    </g>
+                                );
+                            })}
+
+                            {/* Zero Line */}
+                            {minY < 0 && maxY > 0 && (
+                                <line x1={padding.left} y1={getY(0)} x2={width - padding.right} y2={getY(0)} stroke={isDark ? "#9ca3af" : "#6b7280"} strokeWidth="1.5" opacity="0.5" />
+                            )}
+
+                            {/* Lines & Areas */}
+                            {chartData.map((d, i) => {
+                                if (!activeOwnerIds.includes(d.ownerId)) return null;
+                                const color = OWNER_COLORS[i % OWNER_COLORS.length];
+                                const pointsString = d.points.map(p => `${getX(p.date)},${getY(p.balance)}`).join(' ');
+                                
+                                // Area polygon closing logic
+                                const firstX = getX(d.points[0].date);
+                                const lastX = getX(d.points[d.points.length - 1].date);
+                                const baseLine = height - padding.bottom;
+                                const areaPoints = `${firstX},${baseLine} ${pointsString} ${lastX},${baseLine}`;
+
+                                return (
+                                    <g key={d.ownerId}>
+                                        <polygon points={areaPoints} fill={`url(#grad-${d.ownerId})`} />
+                                        <polyline points={pointsString} fill="none" stroke={color} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />
+                                        {d.points.map((p, idx) => (
+                                            (idx % Math.ceil(totalDays/15) === 0 || idx === d.points.length - 1) &&
+                                            <circle key={idx} cx={getX(p.date)} cy={getY(p.balance)} r="3.5" fill={isDark ? "#1e293b" : "white"} stroke={color} strokeWidth="2.5" className="transition-all hover:r-[6px] cursor-pointer"
+                                                onMouseEnter={() => setHoverData({ x: getX(p.date), y: getY(p.balance), value: p.balance, color })}
+                                                onMouseLeave={() => setHoverData(null)}
+                                            />
+                                        ))}
+                                    </g>
+                                );
+                            })}
+
+                            {/* X-Axis Labels */}
+                            {dateTicks.map((t, i) => (
+                                <text key={i} x={getX(t)} y={height - 5} textAnchor="middle" className={`text-[10px] font-medium ${isDark ? 'fill-gray-500' : 'fill-gray-400'}`}>
+                                    {new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                                </text>
+                            ))}
+
+                            {/* Custom Tooltip */}
+                            {hoverData && (
+                                <g transform={`translate(${hoverData.x}, ${hoverData.y - 15})`} className="pointer-events-none transition-all duration-75">
+                                    <rect x="-40" y="-22" width="80" height="20" rx="4" fill={isDark ? "#1e293b" : "#ffffff"} stroke={hoverData.color} strokeWidth="1.5" />
+                                    <text x="0" y="-8" textAnchor="middle" className={`text-[11px] font-bold ${isDark ? 'fill-white' : 'fill-slate-900'}`}>
+                                        {formatCurrency(hoverData.value)}
+                                    </text>
+                                </g>
+                            )}
+                        </svg>
+                        
+                        {/* Interactive Legend */}
+                        <div className="flex flex-wrap gap-3 justify-center mt-4 text-xs">
+                            {owners.map((owner, i) => {
+                                const color = OWNER_COLORS[i % OWNER_COLORS.length];
+                                const isActive = activeOwnerIds.includes(owner.id);
+                                return (
+                                    <button
+                                        key={owner.id}
+                                        onClick={() => handleLegendClick(owner.id)}
+                                        className={`flex items-center gap-2 px-3 py-1.5 rounded-full font-bold transition-all border ${
+                                            isActive ? `bg-opacity-10 shadow-sm` : `opacity-40 grayscale border-transparent hover:opacity-100`
+                                        }`}
+                                        style={{ 
+                                            backgroundColor: isActive ? color + '15' : 'transparent',
+                                            borderColor: isActive ? color + '40' : 'transparent',
+                                            color: isActive ? color : 'inherit'
+                                        }}
+                                    >
+                                        <div className="w-2.5 h-2.5 rounded-full shadow-inner" style={{ backgroundColor: color }}></div>
+                                        {owner.name}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // Visual Property Map
+        const SimpleVisualHouse = ({ tenants, floors, onSelectUnit, onAddFloor, onDeleteFloor, isDark }) => {
+          return (
+            <div className={`flex flex-col gap-2 p-5 rounded-2xl border backdrop-blur-md shadow-lg ${isDark ? 'bg-slate-900/80 border-slate-800 shadow-black/20' : 'bg-white/80 border-gray-100 shadow-gray-200/50'}`}>
+                <div className="flex items-center gap-3 mb-2">
+                    <div className="bg-gradient-to-br from-indigo-500 to-purple-500 p-2 rounded-lg text-white shadow-lg shadow-indigo-500/30"><Home size={16} /></div>
+                    <h3 className="text-sm font-bold opacity-80">Property Map</h3>
+                </div>
+                <div className="flex flex-col gap-3">
+                    {floors.sort((a,b) => a.id - b.id).map((floor) => (
+                        <div key={floor.id} className="flex flex-col gap-1 group relative">
+                            <div className="flex justify-between items-center px-1">
+                                <div className="text-[10px] uppercase font-bold opacity-40 tracking-wider">{floor.name}</div>
+                                {!PROTECTED_FLOORS.includes(floor.name) && (
+                                    <button onClick={(e) => { e.stopPropagation(); onDeleteFloor(floor.id); }} className="text-red-400 hover:text-red-500 p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity" title="Delete Floor"><Trash2 size={12} /></button>
+                                )}
+                            </div>
+                            <div className="grid grid-cols-1 gap-2">
+                                {floor.units.map((unit) => {
+                                    const tenant = tenants.find(t => t.floor === floor.name && t.unit === unit);
+                                    const isOccupied = !!tenant;
+                                    return (
+                                        <button key={unit} onClick={() => onSelectUnit(unit, floor.name, tenant)}
+                                            className={`relative p-3 rounded-xl border text-left transition-all active:scale-95 flex justify-between items-center overflow-hidden ${isOccupied ? (isDark ? 'bg-emerald-500/10 border-emerald-500/30 hover:bg-emerald-500/20' : 'bg-emerald-50 border-emerald-200 hover:bg-emerald-100') : (isDark ? 'bg-slate-800/50 border-slate-700 border-dashed hover:bg-slate-800' : 'bg-gray-50 border-gray-200 border-dashed hover:bg-gray-100')}`}
+                                        >
+                                            <div className="flex flex-col relative z-10">
+                                                <span className={`text-[10px] font-bold uppercase tracking-wider ${isOccupied ? 'text-emerald-500' : 'opacity-40'}`}>{floor.name}</span>
+                                                {isOccupied ? (!isOwner(tenant) ? <span className="text-sm font-bold truncate mt-0.5">{tenant.name}</span> : <span className="h-4 block"></span>) : <span className="text-[11px] opacity-40 mt-1 font-medium">VACANT UNIT</span>}
+                                            </div>
+                                            {isOccupied && <div className="bg-emerald-500/20 p-2 rounded-full relative z-10"><Home size={14} className="text-emerald-500" /></div>}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    ))}
+                    <button onClick={onAddFloor} className="w-full bg-indigo-600/10 text-indigo-500 hover:bg-indigo-600 hover:text-white border border-indigo-500/20 px-4 py-3 rounded-xl flex items-center justify-center gap-2 transition-all active:scale-95 mt-2">
+                        <PlusCircle size={18} /><span className="font-bold text-sm">Add Floor</span>
+                    </button>
+                </div>
+            </div>
+          );
+        };
+
+        // MONTHLY RECORD ROW
+        const MonthlyRecordRow = ({ month, record, onSave, onEdit, onDelete, isDark, isEditing, editState, setEditState }) => {
+            if (!isEditing) {
+                return (
+                    <tr className={`border-b border-gray-700/5 text-sm transition-colors ${isDark ? 'hover:bg-slate-800/50 even:bg-slate-800/20' : 'hover:bg-gray-50 even:bg-gray-50/50'}`}>
+                        <td className="p-4 font-bold opacity-80 text-xs">{month.split(' ')[0]}</td>
+                        {record ? (
+                            <>
+                                <td className="p-4 font-bold">{formatCurrency(record.rent)}</td>
+                                <td className="p-4 opacity-80">{formatCurrency(record.electricity)}</td>
+                                <td className="p-4 opacity-80">{formatCurrency(record.water)}</td>
+                                <td className="p-4 opacity-80 font-mono text-xs">{record.meter}</td>
+                                <td className="p-4"><span className={`text-[10px] font-bold px-2 py-1 rounded-md shadow-sm ${record.mode === 'ONLINE' ? 'bg-blue-500/10 text-blue-500 border border-blue-500/20' : 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20'}`}>{record.mode}</span></td>
+                                <td className="p-4 whitespace-nowrap opacity-60 text-xs">{formatDate(record.date)}</td>
+                                <td className="p-4 text-right flex gap-2 justify-end">
+                                    <button onClick={() => onEdit(month, record)} className="p-2 text-indigo-500 hover:bg-indigo-500/10 rounded-lg transition-colors"><Edit2 size={16} /></button>
+                                    <button onClick={() => onDelete(record.id)} className="p-2 text-red-500 hover:bg-red-500/10 rounded-lg transition-colors"><Trash2 size={16} /></button>
+                                </td>
+                            </>
+                        ) : <td colSpan="7" className="p-4 text-center opacity-20 text-xs font-medium">- No Record -</td>}
+                    </tr>
+                );
+            }
+            return (
+                <tr className={`border-b shadow-inner ${isDark ? 'bg-slate-800/80 border-indigo-500/30' : 'bg-indigo-50/50 border-indigo-200'}`}>
+                    <td className="p-3 font-bold text-indigo-500 text-xs">{month.split(' ')[0]}</td>
+                    <td className="p-1"><input type="number" placeholder="Rent" className="w-full p-2.5 bg-white/50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700 rounded-lg outline-none text-xs focus:border-indigo-500" value={editState.rent} onChange={e => setEditState({...editState, rent: e.target.value})} /></td>
+                    <td className="p-1"><input type="number" placeholder="Elec" className="w-full p-2.5 bg-white/50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700 rounded-lg outline-none text-xs focus:border-indigo-500" value={editState.electricity} onChange={e => setEditState({...editState, electricity: e.target.value})} /></td>
+                    <td className="p-1"><input type="number" placeholder="Water" className="w-full p-2.5 bg-white/50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700 rounded-lg outline-none text-xs focus:border-indigo-500" value={editState.water} onChange={e => setEditState({...editState, water: e.target.value})} /></td>
+                    <td className="p-1"><input type="number" placeholder="Meter" className="w-full p-2.5 bg-white/50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700 rounded-lg outline-none text-xs focus:border-indigo-500" value={editState.meter} onChange={e => setEditState({...editState, meter: e.target.value})} /></td>
+                    <td className="p-1">
+                        <select className="w-full p-2.5 bg-white/50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700 rounded-lg outline-none text-xs focus:border-indigo-500" value={editState.mode} onChange={e => setEditState({...editState, mode: e.target.value})}>
+                            <option value="ONLINE">ONLINE</option>
+                            <option value="CASH">CASH</option>
+                        </select>
+                    </td>
+                    <td className="p-1"><input type="date" className="w-full p-2.5 bg-white/50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700 rounded-lg outline-none text-xs focus:border-indigo-500" value={editState.date} onChange={e => setEditState({...editState, date: e.target.value})} /></td>
+                    <td className="p-2 flex gap-1 justify-end">
+                        <button onClick={onSave} className="p-2.5 bg-emerald-500 text-white rounded-lg hover:bg-emerald-600 shadow-md"><Save size={16} /></button>
+                        <button onClick={() => onEdit(null)} className="p-2.5 bg-slate-500 text-white rounded-lg hover:bg-slate-600 shadow-md"><XCircle size={16} /></button>
+                    </td>
+                </tr>
+            );
+        };
+
+        // --- MAIN APP ---
+        function App() {
+          // --- STATE ---
+          const [isDark, setIsDark] = useState(true);
+          const [currentUser, setCurrentUser] = useState(null);
+          const [view, setView] = useState('login');
+          const [menuOpen, setMenuOpen] = useState(false);
+          const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+          
+          // Data
+          const [users, setUsers] = useState([{ id: 'admin', username: 'admin', password: 'admin2026', role: 'admin', name: 'Admin' }]);
+          const [tenants, setTenants] = useState([]);
+          const [owners, setOwners] = useState([]); 
+          const [records, setRecords] = useState([]); 
+          const [transactions, setTransactions] = useState([]); 
+          const [activityLog, setActivityLog] = useState([]);
+          const [floors, setFloors] = useState([]); 
+          const [toasts, setToasts] = useState([]);
+          
+          // Bank Module State
+          const [bankUsers, setBankUsers] = useState([]);
+          const [bankTransactions, setBankTransactions] = useState([]);
+          const [formBankUser, setFormBankUser] = useState({ name: '' });
+          const [formBankTxn, setFormBankTxn] = useState({ bankUserId: '', purpose: '', type: 'CREDIT', amount: '', date: new Date().toISOString().split('T')[0] });
+          
+          // Inputs & Modals
+          const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+          const [loginError, setLoginError] = useState('');
+          const [modalMode, setModalMode] = useState(null);
+          const [selectedTenant, setSelectedTenant] = useState(null);
+          const [selectedOwner, setSelectedOwner] = useState(null);
+          const [editingTenantId, setEditingTenantId] = useState(null); 
+          
+          // Confirmation Modal State
+          const [confirmModal, setConfirmModal] = useState({ isOpen: false, message: '', action: null });
+
+          // Forms
+          const [formTenant, setFormTenant] = useState(INITIAL_TENANT_STATE);
+          const [formUser, setFormUser] = useState(INITIAL_USER_STATE);
+          const [formOwner, setFormOwner] = useState(INITIAL_OWNER_STATE);
+          const [formTransaction, setFormTransaction] = useState(INITIAL_TRANSACTION_STATE);
+          
+          // Table Logic
+          const [editingMonth, setEditingMonth] = useState(null);
+          const [editRecordState, setEditRecordState] = useState(INITIAL_RECORD_STATE);
+          const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+          const [showMonthSelector, setShowMonthSelector] = useState(false);
+
+          // --- INIT ---
+          useEffect(() => {
+            try {
+                const u = localStorage.getItem('rm_users_v2');
+                const t = localStorage.getItem('rm_tenants_v2');
+                const o = localStorage.getItem('rm_owners_v2');
+                const r = localStorage.getItem('rm_records_v2'); 
+                const tr = localStorage.getItem('rm_transactions_v2'); 
+                const a = localStorage.getItem('rm_activity_v2');
+                const f = localStorage.getItem('rm_floors_v2');
+                const bu = localStorage.getItem('rm_bank_users_v2');
+                const btx = localStorage.getItem('rm_bank_txns_v2');
+                
+                if (u) setUsers(JSON.parse(u));
+                if (t) setTenants(JSON.parse(t)); else setTenants(INITIAL_TENANTS_DEFAULT);
+                if (o) setOwners(JSON.parse(o)); 
+                if (r) setRecords(JSON.parse(r)); 
+                if (tr) setTransactions(JSON.parse(tr)); 
+                if (a) setActivityLog(JSON.parse(a));
+                if (f) setFloors(JSON.parse(f)); else setFloors(INITIAL_FLOORS_DEFAULT);
+                if (bu) setBankUsers(JSON.parse(bu));
+                if (btx) setBankTransactions(JSON.parse(btx));
+
+            } catch (e) { console.error("Data load error", e); }
+          }, []);
+
+          useEffect(() => {
+            localStorage.setItem('rm_users_v2', JSON.stringify(users));
+            localStorage.setItem('rm_tenants_v2', JSON.stringify(tenants));
+            localStorage.setItem('rm_owners_v2', JSON.stringify(owners));
+            localStorage.setItem('rm_records_v2', JSON.stringify(records));
+            localStorage.setItem('rm_transactions_v2', JSON.stringify(transactions));
+            localStorage.setItem('rm_activity_v2', JSON.stringify(activityLog));
+            localStorage.setItem('rm_floors_v2', JSON.stringify(floors));
+            localStorage.setItem('rm_bank_users_v2', JSON.stringify(bankUsers));
+            localStorage.setItem('rm_bank_txns_v2', JSON.stringify(bankTransactions));
+          }, [users, tenants, owners, records, transactions, activityLog, floors, bankUsers, bankTransactions]);
+
+          useEffect(() => {
+            if (isDark) document.documentElement.classList.add('dark');
+            else document.documentElement.classList.remove('dark');
+          }, [isDark]);
+
+          // --- HELPERS ---
+          const showToast = (message, type = 'success') => {
+              const id = Date.now();
+              setToasts(prev => [...prev, { id, message, type }]);
+              setTimeout(() => {
+                  setToasts(prev => prev.filter(t => t.id !== id));
+              }, 3000);
+          };
+          const removeToast = (id) => setToasts(prev => prev.filter(t => t.id !== id));
+
+          const calculateTotal = (tId) => records.filter(r => !tId || r.tenantId === tId).reduce((s, r) => s + Number(r.rent || 0), 0);
+          const calculateYearTotal = (tId, year) => records.filter(r => r.tenantId === tId && r.month.includes(year)).reduce((s, r) => s + Number(r.rent || 0), 0);
+
+          const calculateOwnerBalance = (ownerId) => {
+              return transactions.filter(t => t.ownerId === ownerId).reduce((acc, t) => t.type === 'CREDIT' ? acc + Number(t.amount) : acc - Number(t.amount), 0);
+          };
+
+          const calculateDueAmount = (t) => {
+              if (!t || isOwner(t) || !t.leaseStart || Number(t.rentAmount) <= 0) return 0;
+              let due = 0;
+              const start = new Date(t.leaseStart);
+              const now = new Date();
+              let iterator = new Date(start.getFullYear(), start.getMonth(), 1);
+              while (iterator <= now) {
+                  const monthStr = iterator.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+                  const isPaid = records.some(r => r.tenantId === t.id && r.month === monthStr);
+                  if (!isPaid) {
+                      const cutoffDate = new Date(iterator.getFullYear(), iterator.getMonth() + 1, 10, 23, 59, 59);
+                      if (now > cutoffDate) due += getRentForDate(t, iterator);
+                  }
+                  iterator.setMonth(iterator.getMonth() + 1);
+              }
+              return due;
+          };
+
+          const isLate = (t) => calculateDueAmount(t) > 0;
+          const isLeaseExpiring = (t) => {
+              if(!t.leaseEnd || isOwner(t)) return false;
+              const daysLeft = Math.ceil((new Date(t.leaseEnd) - new Date()) / (1000 * 60 * 60 * 24));
+              return daysLeft > 0 && daysLeft <= 30;
+          };
+
+          const addLog = (text) => {
+              const newLog = { id: Date.now(), text, date: new Date().toISOString() };
+              setActivityLog(prev => [newLog, ...prev].slice(0, 20));
+          };
+
+          const calculateTotalBankBalance = () => bankTransactions.reduce((sum, t) => t.type === 'CREDIT' ? sum + Number(t.amount) : sum - Number(t.amount), 0);
+          
+          const calculateBankUserBalance = (userId) => bankTransactions.filter(t => t.bankUserId === userId).reduce((sum, t) => t.type === 'CREDIT' ? sum + Number(t.amount) : sum - Number(t.amount), 0);
+
+          // --- ACTIONS ---
+          const handleLogin = (e) => {
+            e.preventDefault();
+            const u = users.find(x => x.username === loginForm.username && x.password === loginForm.password);
+            if (u) { setCurrentUser(u); setView('dashboard'); setLoginError(''); showToast(`Welcome, ${u.name}!`); }
+            else { setLoginError('Invalid Login'); showToast('Invalid credentials', 'error'); }
+          };
+
+          const saveTenant = () => {
+            if (!formTenant.name) { showToast('Name is required', 'error'); return; }
+            if (editingTenantId) {
+                setTenants(prev => prev.map(t => t.id === editingTenantId ? { ...formTenant, id: editingTenantId } : t));
+                showToast(`Tenant updated successfully.`);
+                addLog(`Updated tenant: ${formTenant.name}`);
+            } else {
+                setTenants([...tenants, { ...formTenant, id: Date.now().toString() }]);
+                showToast(`Tenant added successfully.`);
+                addLog(`Added new tenant: ${formTenant.name}`);
+            }
+            setModalMode(null);
+            setFormTenant(INITIAL_TENANT_STATE);
+            setEditingTenantId(null);
+          };
+
+          const saveOwner = () => {
+              if (!formOwner.name || formOwner.floorIds.length === 0) { showToast('Name and Floor are required', 'error'); return; }
+              const newOwner = { id: `owner-${Date.now()}`, ...formOwner };
+              setOwners([...owners, newOwner]);
+              showToast(`Owner added successfully.`);
+              addLog(`Added owner: ${formOwner.name}`);
+              setModalMode(null);
+              setFormOwner(INITIAL_OWNER_STATE);
+          };
+
+          const saveRecord = () => {
+            if (!editingMonth || !selectedTenant) return;
+
+            const existingRecord = records.find(r => r.tenantId === selectedTenant.id && r.month === editingMonth);
+            if (existingRecord?.transactionIds?.length > 0) {
+                setTransactions(prev => prev.filter(t => !existingRecord.transactionIds.includes(t.id)));
+            }
+
+            const floor = floors.find(f => f.name === selectedTenant.floor);
+            let newTransactionIds = [];
+            let newTxns = [];
+
+            if (floor) {
+                const floorOwners = owners.filter(o => o.floorIds.includes(floor.id));
+                newTxns = floorOwners.map(o => {
+                    const txnId = `txn-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+                    newTransactionIds.push(txnId);
+                    return {
+                        id: txnId,
+                        ownerId: o.id,
+                        purpose: `Rent - ${selectedTenant.unit ? selectedTenant.unit : 'Unit'} (${editingMonth})`, 
+                        type: 'CREDIT',
+                        amount: editRecordState.rent,
+                        date: new Date(editRecordState.date).toISOString() 
+                    };
+                });
+            }
+
+            const newRecord = {
+                id: existingRecord ? existingRecord.id : Date.now().toString(),
+                tenantId: selectedTenant.id,
+                month: editingMonth,
+                ...editRecordState,
+                transactionIds: newTransactionIds
+            };
+
+            setRecords(prev => [...prev.filter(r => !(r.tenantId === selectedTenant.id && r.month === editingMonth)), newRecord]);
+            if (newTxns.length > 0) setTransactions(prev => [...prev, ...newTxns]);
+
+            showToast('Payment record saved.');
+            addLog(`Updated record for ${selectedTenant.name} - ${editingMonth}`);
+            setEditingMonth(null);
+            setEditRecordState(INITIAL_RECORD_STATE);
+          };
+
+          const saveTransaction = () => {
+              if(!selectedOwner || !formTransaction.amount || !formTransaction.purpose) { showToast('Fill all fields', 'error'); return; }
+              const newTxn = { id: Date.now().toString(), ownerId: selectedOwner.id, ...formTransaction, date: new Date(formTransaction.date).toISOString() };
+              setTransactions([...transactions, newTxn]);
+              showToast('Transaction recorded.');
+              addLog(`Added transaction for ${selectedOwner.name}`);
+              setModalMode(null);
+              setFormTransaction(INITIAL_TRANSACTION_STATE);
+          };
+
+          const requestDeleteRecord = (recordId) => {
+              setConfirmModal({
+                  isOpen: true,
+                  message: 'Are you sure you want to delete this payment record? The rent will be removed from the owner\'s ledger.',
+                  action: () => {
+                      const recordToDelete = records.find(r => r.id === recordId);
+                      if (recordToDelete?.transactionIds?.length > 0) {
+                          setTransactions(prev => prev.filter(t => !recordToDelete.transactionIds.includes(t.id)));
+                      }
+                      setRecords(prev => prev.filter(r => r.id !== recordId));
+                      showToast('Record deleted.', 'error');
+                      addLog(`Deleted record for ${selectedTenant.name}`);
+                      setConfirmModal({ isOpen: false, message: '', action: null });
+                  }
+              });
+          };
+
+          const requestDeleteFloor = (floorId) => {
+              const floor = floors.find(f => f.id === floorId);
+              if (!floor) return;
+              setConfirmModal({
+                  isOpen: true,
+                  message: `Are you sure you want to delete ${floor.name}?`,
+                  action: () => {
+                      setFloors(prev => prev.filter(f => f.id !== floorId));
+                      showToast('Floor deleted.', 'error');
+                      addLog(`Deleted floor: ${floor.name}`);
+                      setConfirmModal({ isOpen: false, message: '', action: null });
+                  }
+              });
+          };
+
+          const requestDeleteTenant = (tenantId) => {
+              const tenant = tenants.find(t => t.id === tenantId);
+              setConfirmModal({
+                  isOpen: true,
+                  message: `Delete tenant ${tenant?.name}?`,
+                  action: () => {
+                      setTenants(prev => prev.filter(t => t.id !== tenantId));
+                      setRecords(prev => prev.filter(r => r.tenantId !== tenantId));
+                      showToast('Tenant removed.', 'error');
+                      addLog(`Deleted tenant: ${tenant?.name}`);
+                      setConfirmModal({ isOpen: false, message: '', action: null });
+                  }
+              });
+          };
+
+          const requestDeleteOwner = (ownerId) => {
+              const owner = owners.find(o => o.id === ownerId);
+              setConfirmModal({
+                  isOpen: true,
+                  message: `Delete owner ${owner?.name}?`,
+                  action: () => {
+                      setOwners(prev => prev.filter(o => o.id !== ownerId));
+                      showToast('Owner deleted.', 'error');
+                      addLog(`Deleted owner: ${owner?.name}`);
+                      setConfirmModal({ isOpen: false, message: '', action: null });
+                  }
+              });
+          };
+
+          const handleEditRow = (month, record) => {
+              setEditingMonth(month);
+              if (record) {
+                  setEditRecordState(record);
+              } else {
+                  const [mName, yStr] = month.split(' ');
+                  const mIndex = new Date(`${mName} 1, 2000`).getMonth();
+                  const targetDate = new Date(Number(yStr), mIndex, 1);
+                  setEditRecordState({ 
+                      ...INITIAL_RECORD_STATE, 
+                      rent: getRentForDate(selectedTenant, targetDate), 
+                      date: new Date().toISOString().split('T')[0] 
+                  });
+              }
+          };
+
+          const handleEditTenant = (tenant) => {
+              setFormTenant({ ...INITIAL_TENANT_STATE, ...tenant });
+              setEditingTenantId(tenant.id);
+              setModalMode('add_tenant'); 
+          };
+
+          const handleGlobalAddClick = () => setShowMonthSelector(!showMonthSelector);
+
+          const saveUser = () => {
+            if (!formUser.username) return;
+            setUsers([...users, { ...formUser, id: Date.now().toString() }]);
+            showToast('User created successfully.');
+            setModalMode(null);
+            setFormUser(INITIAL_USER_STATE);
+          };
+
+          const saveBankUser = () => {
+            if (!formBankUser.name) { showToast('Name is required', 'error'); return; }
+            setBankUsers([...bankUsers, { id: `bu-${Date.now()}`, name: formBankUser.name }]);
+            showToast('Bank User Added.');
+            addLog(`Added bank user: ${formBankUser.name}`);
+            setModalMode(null);
+            setFormBankUser({ name: '' });
+          };
+
+          const saveBankTransaction = () => {
+            if (!formBankTxn.bankUserId || !formBankTxn.amount || !formBankTxn.purpose) { showToast('Fill all fields', 'error'); return; }
+            setBankTransactions([...bankTransactions, { id: `btx-${Date.now()}`, ...formBankTxn, date: new Date(formBankTxn.date).toISOString() }]);
+            showToast('Bank Transaction Added.');
+            addLog(`Recorded bank transaction: ${formBankTxn.purpose}`);
+            setModalMode(null);
+            setFormBankTxn({ bankUserId: '', purpose: '', type: 'CREDIT', amount: '', date: new Date().toISOString().split('T')[0] });
+          };
+
+          const handleAddFloorAuto = () => {
+            const currentMaxId = floors.length > 0 ? Math.max(...floors.map(f => f.id)) : -1;
+            const newId = currentMaxId + 1;
+            const name = getFloorName(newId);
+            const unitName = newId === 0 ? 'GROUND' : `UNIT ${newId}`;
+            const newFloor = { id: newId, name: name, units: [unitName] };
+            setFloors([...floors, newFloor]);
+            showToast(`${name} added.`);
+            addLog(`Added ${name}`);
+          };
+
+          const handleCloseModal = () => {
+            setModalMode(null);
+            setFormTenant(INITIAL_TENANT_STATE);
+            setFormUser(INITIAL_USER_STATE);
+            setFormOwner(INITIAL_OWNER_STATE);
+            setFormTransaction(INITIAL_TRANSACTION_STATE);
+            setFormBankUser({ name: '' });
+            setFormBankTxn({ bankUserId: '', purpose: '', type: 'CREDIT', amount: '', date: new Date().toISOString().split('T')[0] });
+            setSelectedTenant(null);
+            setEditingMonth(null);
+            setShowMonthSelector(false);
+            setEditingTenantId(null);
+          };
+
+          const availableYears = Array.from({ length: (new Date().getFullYear() + 1) - 2020 + 1 }, (_, i) => 2020 + i);
+          const realTenants = tenants.filter(t => !isOwner(t));
+
+          // --- RENDER ---
+          if (view === 'login') {
+            return (
+              <div className={`min-h-screen flex items-center justify-center p-6 ${isDark ? 'bg-slate-950 text-white bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black' : 'bg-gray-50 text-gray-900 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-indigo-50 via-gray-50 to-white'}`}>
+                <ToastContainer toasts={toasts} removeToast={removeToast} />
+                <div className={`w-full max-w-sm p-8 rounded-3xl shadow-2xl border backdrop-blur-2xl ${isDark ? 'bg-slate-900/60 border-slate-700/50' : 'bg-white/60 border-white shadow-xl shadow-indigo-100'}`}>
+                  <div className="flex justify-center mb-8"><div className="bg-gradient-to-tr from-indigo-600 to-purple-600 p-4 rounded-2xl shadow-xl shadow-indigo-500/30"><Building className="text-white" size={36}/></div></div>
+                  <h1 className="text-3xl font-extrabold text-center mb-2 bg-clip-text text-transparent bg-gradient-to-r from-indigo-500 to-purple-500">RentManager</h1>
+                  <p className="text-center text-sm opacity-50 mb-8 font-medium tracking-wide uppercase">Workspace Login</p>
+                  <form onSubmit={handleLogin} className="space-y-4">
+                    <FloatingInput label="Username" value={loginForm.username} onChange={e=>setLoginForm({...loginForm, username: e.target.value})} isDark={isDark} />
+                    <FloatingInput label="Password" type="password" value={loginForm.password} onChange={e=>setLoginForm({...loginForm, password: e.target.value})} isDark={isDark} />
+                    {loginError && <p className="text-red-500 text-xs font-bold text-center bg-red-500/10 p-2 rounded-lg">{loginError}</p>}
+                    <button className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold py-3.5 rounded-xl shadow-lg shadow-indigo-500/20 transition-all active:scale-[0.98] mt-2">Access Dashboard</button>
+                  </form>
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <div className={`min-h-screen flex flex-col ${isDark ? 'bg-slate-950 text-slate-200' : 'bg-gray-50 text-slate-800'}`}>
+              
+              {/* TOAST CONTAINER */}
+              <ToastContainer toasts={toasts} removeToast={removeToast} />
+
+              {/* CONFIRMATION MODAL OVERLAY */}
+              <ConfirmationModal isOpen={confirmModal.isOpen} message={confirmModal.message} onConfirm={confirmModal.action} onCancel={() => setConfirmModal({ ...confirmModal, isOpen: false })} isDark={isDark} />
+
+              {/* HEADER */}
+              <header className={`sticky top-0 z-30 px-6 py-3 flex justify-between items-center border-b backdrop-blur-xl transition-colors ${isDark ? 'bg-slate-950/80 border-slate-800/80' : 'bg-white/80 border-gray-200/80 shadow-sm'}`}>
+                 <div className="flex items-center gap-3">
+                     <div className="bg-gradient-to-br from-indigo-500 to-purple-500 p-1.5 rounded-md text-white shadow-md shadow-indigo-500/20"><Building size={18} /></div>
+                     <span className="font-extrabold text-lg tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-indigo-500 to-purple-500">RentManager<span className="opacity-50">PRO</span></span>
+                 </div>
+                 <div className="flex items-center gap-4">
+                     <button onClick={() => setIsDark(!isDark)} className={`p-2.5 rounded-full transition-all duration-300 hover:rotate-12 ${isDark ? 'bg-slate-800 text-yellow-400 hover:bg-slate-700' : 'bg-gray-100 text-slate-600 hover:bg-gray-200'}`}>{isDark ? <Sun size={18}/> : <Moon size={18}/>}</button>
+                     <button onClick={() => setMenuOpen(!menuOpen)} className="md:hidden p-2 rounded-lg bg-indigo-500/10 text-indigo-500"><Menu size={20}/></button>
+                 </div>
+              </header>
+
+              <div className="flex flex-1 overflow-hidden relative">
+                {/* SIDEBAR */}
+                <aside className={`absolute md:static inset-y-0 left-0 z-40 transform transition-all duration-300 ease-in-out flex flex-col ${menuOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'} ${isSidebarCollapsed ? 'md:w-20' : 'md:w-64'} ${isDark ? 'bg-slate-900/90 border-r border-slate-800 backdrop-blur-2xl' : 'bg-white/90 border-r border-gray-200 backdrop-blur-2xl shadow-lg'} mt-[60px] md:mt-0 h-[calc(100vh-60px)] md:h-auto`}>
+                    
+                    <button onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)} className={`hidden md:flex absolute -right-3.5 top-8 bg-indigo-500 text-white p-1 rounded-full shadow-lg z-50 transition-transform hover:scale-110`}>
+                        {isSidebarCollapsed ? <ChevronRight size={16} strokeWidth={3}/> : <ChevronLeft size={16} strokeWidth={3}/>}
+                    </button>
+
+                    <div className="p-4 flex flex-col h-full overflow-y-auto overflow-x-hidden hide-scrollbar">
+                        <div className="mb-6">
+                            {!isSidebarCollapsed && <p className="text-[10px] font-bold opacity-40 uppercase tracking-widest mb-3 px-2">Navigation</p>}
+                            <nav className="space-y-1.5">
+                                {[
+                                    { id: 'dashboard', icon: Home, label: 'Dashboard' },
+                                    { id: 'tenants', icon: Users, label: 'Tenants' },
+                                    { id: 'owners', icon: Briefcase, label: 'Owners' }, 
+                                    { id: 'bank', icon: Landmark, label: 'HDFC Bank' },
+                                    currentUser.role === 'admin' ? { id: 'admin', icon: Settings, label: 'Admin' } : null,
+                                ].filter(Boolean).map(item => {
+                                    const isActive = view === item.id;
+                                    return (
+                                        <button 
+                                            key={item.id} 
+                                            title={isSidebarCollapsed ? item.label : undefined}
+                                            onClick={()=>{setView(item.id); setMenuOpen(false); setSelectedOwner(null);}} 
+                                            className={`w-full flex items-center gap-3 py-3 rounded-xl text-sm font-semibold transition-all duration-200 ${isSidebarCollapsed ? 'justify-center px-0' : 'px-4'} ${isActive ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-lg shadow-indigo-500/25' : (isDark ? 'hover:bg-slate-800/50 text-slate-400 hover:text-slate-200' : 'hover:bg-gray-100 text-gray-500 hover:text-gray-900')}`}
+                                        >
+                                            <item.icon size={isSidebarCollapsed ? 22 : 18} strokeWidth={isActive ? 2.5 : 2} /> 
+                                            {!isSidebarCollapsed && <span>{item.label}</span>}
+                                        </button>
+                                    );
+                                })}
+                            </nav>
+                        </div>
+                        <div className="mt-auto pt-4 border-t border-slate-700/10">
+                            <div className={`flex items-center gap-3 mb-4 p-2 rounded-xl transition-all ${isDark ? 'bg-slate-800/50 border border-slate-700/50' : 'bg-gray-50 border border-gray-100'} ${isSidebarCollapsed ? 'justify-center' : ''}`}>
+                                <div className="w-8 h-8 shrink-0 rounded-full bg-gradient-to-br from-indigo-500 to-purple-500 flex items-center justify-center text-white font-bold text-xs shadow-md shadow-indigo-500/20">{currentUser.username[0].toUpperCase()}</div>
+                                {!isSidebarCollapsed && (
+                                    <div className="flex-1 min-w-0">
+                                        <p className="text-sm font-bold truncate">{currentUser.name}</p>
+                                        <p className="text-[10px] opacity-60 capitalize tracking-wider">{currentUser.role}</p>
+                                    </div>
+                                )}
+                            </div>
+                            <button onClick={()=>{setCurrentUser(null); setView('login'); showToast('Logged out successfully');}} title={isSidebarCollapsed ? "Logout" : undefined} className={`flex w-full items-center gap-3 text-red-500 hover:text-white text-sm font-bold py-2.5 rounded-xl transition-colors hover:bg-red-500 ${isSidebarCollapsed ? 'justify-center px-0' : 'px-4'}`}>
+                                <LogOut size={isSidebarCollapsed ? 20 : 16} strokeWidth={2.5}/> 
+                                {!isSidebarCollapsed && <span>Logout</span>}
+                            </button>
+                        </div>
+                    </div>
+                </aside>
+
+                {menuOpen && <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-30 md:hidden animate-in fade-in" onClick={()=>setMenuOpen(false)}></div>}
+
+                <main className="flex-1 overflow-y-auto p-4 md:p-8 h-[calc(100vh-60px)] pb-24 scroll-smooth">
+                    
+                    {/* VIEW: DASHBOARD */}
+                    {view === 'dashboard' && (
+                        <div className="space-y-6 max-w-6xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500">
+                            <div className="flex justify-between items-end mb-8">
+                                <div>
+                                    <h2 className="text-3xl md:text-4xl font-extrabold tracking-tight mb-2">{getGreeting()}, <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 to-purple-500">{currentUser.name.split(' ')[0]}</span></h2>
+                                    <p className="text-sm opacity-60 font-medium tracking-wide uppercase">Here is your property overview today.</p>
+                                </div>
+                                <button onClick={()=>{setModalMode('add_tenant');}} className="hidden md:flex bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white px-5 py-2.5 rounded-xl items-center gap-2 shadow-lg shadow-indigo-500/25 transition-all active:scale-95 font-bold">
+                                    <Plus size={18} strokeWidth={3}/> New Tenant
+                                </button>
+                            </div>
+
+                            {/* OWNER REVENUE GRID */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                                {owners.length > 0 ? (
+                                    owners.map(owner => {
+                                        const bal = calculateOwnerBalance(owner.id);
+                                        return (
+                                        <div key={owner.id} className={`p-6 rounded-3xl border relative overflow-hidden transition-all hover:-translate-y-1 hover:shadow-xl group ${isDark ? 'bg-gradient-to-br from-slate-900 to-slate-800 border-slate-700/50 hover:border-indigo-500/50' : 'bg-gradient-to-br from-white to-gray-50 border-gray-200 hover:border-indigo-300 shadow-sm'}`}>
+                                            <div className="absolute -top-4 -right-4 p-4 opacity-5 group-hover:opacity-10 transition-opacity transform group-hover:scale-110 group-hover:rotate-12"><Briefcase size={80}/></div>
+                                            <div className="flex items-center gap-3 mb-4">
+                                                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-500 to-purple-500 flex items-center justify-center text-white text-sm font-bold shadow-lg shadow-indigo-500/30">
+                                                    {owner.name[0]}
+                                                </div>
+                                                <p className="text-base font-bold opacity-90 truncate">{owner.name}</p>
+                                            </div>
+                                            <p className="text-[10px] font-bold opacity-50 uppercase tracking-widest mb-1">Current Balance</p>
+                                            <p className={`text-3xl font-extrabold tracking-tight ${bal >= 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-red-500 dark:text-red-400'}`}>
+                                                <AnimatedNumber value={bal} formatter={formatCurrency} />
+                                            </p>
+                                        </div>
+                                    )})
+                                ) : (
+                                    <div className={`col-span-full py-12 rounded-3xl border-2 border-dashed flex flex-col items-center justify-center text-center gap-3 transition-colors ${isDark ? 'border-slate-700 text-slate-500 hover:bg-slate-800/50' : 'border-gray-300 text-gray-400 hover:bg-gray-50'}`}>
+                                        <Briefcase size={40} className="opacity-40 mb-2" />
+                                        <p className="text-lg font-bold text-slate-400">No Owners Added</p>
+                                        <button onClick={()=>setView('owners')} className="text-sm font-bold text-indigo-500 bg-indigo-500/10 px-4 py-2 rounded-lg hover:bg-indigo-500/20 transition-colors">Setup Owners Tab</button>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                                <div className="lg:col-span-1 space-y-6">
+                                    <SimpleVisualHouse tenants={tenants} floors={floors} isDark={isDark} 
+                                        onSelectUnit={(u, f, t) => {
+                                            if(t) { setSelectedTenant(t); setModalMode('details'); } 
+                                            else { setSelectedTenant({id: `vacant-${f}-${u}`, name: 'Unknown Tenant', floor: f, unit: u, rentAmount: 0, mobile: '-', address: '-', leaseStart: '', leaseEnd: ''}); setModalMode('details'); }
+                                        }}
+                                        onAddFloor={handleAddFloorAuto} onDeleteFloor={requestDeleteFloor}
+                                    />
+                                </div>
+
+                                <div className="lg:col-span-2 space-y-6">
+                                    <div className={`p-6 rounded-3xl border shadow-lg backdrop-blur-md ${isDark ? 'bg-slate-900/80 border-slate-800 shadow-black/20' : 'bg-white/80 border-gray-100 shadow-gray-200/50'}`}>
+                                        <div className="flex items-center gap-3 mb-6">
+                                            <div className="p-2 bg-indigo-500/10 text-indigo-500 rounded-lg"><TrendingUp size={20} /></div>
+                                            <h3 className="font-bold text-lg">Financial Trends <span className="opacity-40 text-sm font-medium ml-2 tracking-wide">(Cumulative Balance)</span></h3>
+                                        </div>
+                                        <OwnerFinancialChart transactions={transactions} owners={owners} isDark={isDark} />
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                                        {/* Late Payments */}
+                                        <div className={`rounded-3xl border overflow-hidden shadow-lg ${isDark ? 'bg-slate-900/80 border-slate-800 shadow-black/20' : 'bg-white/80 border-gray-100 shadow-gray-200/50'}`}>
+                                            <div className="p-4 bg-red-500/10 text-red-500 text-sm font-bold flex items-center gap-2 border-b border-red-500/10">
+                                                <AlertCircle size={16} strokeWidth={2.5}/> Critical Dues
+                                            </div>
+                                            <div className="max-h-60 overflow-y-auto hide-scrollbar">
+                                                {tenants.filter(isLate).length > 0 ? (
+                                                    tenants.filter(isLate).map(t => {
+                                                        const dueAmount = calculateDueAmount(t);
+                                                        return (
+                                                            <div key={t.id} onClick={()=>{setSelectedTenant(t); setModalMode('details');}} className="p-4 border-b border-slate-700/5 flex justify-between items-center cursor-pointer transition-colors group hover:bg-slate-800/50 dark:hover:bg-slate-800/50">
+                                                                <div><p className="text-sm font-bold group-hover:text-indigo-500 transition-colors">{t.name}</p><p className="text-[10px] font-medium opacity-60 uppercase tracking-widest mt-0.5">{t.floor} • {t.unit}</p></div>
+                                                                <div className="text-right">
+                                                                    <span className="text-[10px] font-bold opacity-50 uppercase tracking-widest block mb-0.5">Due</span>
+                                                                    <span className="text-sm font-extrabold text-red-500 dark:text-red-400"><AnimatedNumber value={dueAmount} formatter={formatCurrency} /></span>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })
+                                                ) : <div className="p-10 text-center flex flex-col items-center"><div className="w-12 h-12 bg-emerald-500/10 rounded-full flex items-center justify-center mb-3 text-emerald-500"><CheckCircle size={24} strokeWidth={2.5}/></div><p className="text-sm font-bold text-slate-500">All Clear!</p><p className="text-xs opacity-50 mt-1">No pending collections.</p></div>}
+                                            </div>
+                                        </div>
+
+                                        {/* Activity Log */}
+                                        <div className={`rounded-3xl border overflow-hidden shadow-lg ${isDark ? 'bg-slate-900/80 border-slate-800 shadow-black/20' : 'bg-white/80 border-gray-100 shadow-gray-200/50'}`}>
+                                            <div className="p-4 bg-indigo-500/10 text-indigo-500 text-sm font-bold flex items-center gap-2 border-b border-indigo-500/10">
+                                                <Bell size={16} strokeWidth={2.5}/> System Activity
+                                            </div>
+                                            <div className="max-h-60 overflow-y-auto hide-scrollbar">
+                                                {activityLog.length > 0 ? (
+                                                    activityLog.map(log => (
+                                                        <div key={log.id} className="p-4 border-b border-slate-700/5 flex gap-3 items-start hover:bg-slate-800/10 transition-colors">
+                                                            <div className="w-2 h-2 rounded-full bg-indigo-500 mt-1.5 shrink-0 shadow-[0_0_8px_rgba(99,102,241,0.8)]"></div>
+                                                            <div>
+                                                                <p className="text-sm font-medium opacity-90 leading-tight">{log.text}</p>
+                                                                <p className="text-[10px] font-bold opacity-40 uppercase tracking-widest mt-1.5 text-indigo-500/80">{new Date(log.date).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} • {new Date(log.date).toLocaleDateString([], {day:'numeric', month:'short'})}</p>
+                                                            </div>
+                                                        </div>
+                                                    ))
+                                                ) : <div className="p-10 text-center text-sm font-bold opacity-30">No activity recorded yet.</div>}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* VIEW: TENANTS */}
+                    {view === 'tenants' && (
+                        <div className="space-y-6 max-w-6xl mx-auto animate-in fade-in duration-300">
+                            <div className="flex justify-between items-center">
+                                <div>
+                                    <h2 className="text-3xl font-extrabold tracking-tight">Tenants Directory</h2>
+                                    <p className="text-sm opacity-60 font-medium">Manage lease agreements and occupancy.</p>
+                                </div>
+                                <button onClick={()=>{setModalMode('add_tenant');}} className="bg-gradient-to-r from-indigo-600 to-purple-600 text-white p-3 rounded-xl shadow-lg shadow-indigo-600/30 hover:shadow-indigo-600/50 transition-all hover:-translate-y-0.5"><Plus size={24} strokeWidth={2.5}/></button>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                                {realTenants.map((t, index) => {
+                                    const dueAmount = calculateDueAmount(t);
+                                    const isLateStatus = dueAmount > 0;
+                                    const today = new Date().toISOString().split('T')[0];
+                                    const displayStart = t.leaseStart || today;
+                                    const displayEnd = t.leaseEnd || today;
+
+                                    const todayDate = new Date();
+                                    todayDate.setHours(0,0,0,0);
+                                    const isExpired = t.leaseEnd && new Date(t.leaseEnd) < todayDate;
+                                    const statusText = isExpired ? 'EXPIRED' : 'ACTIVE';
+                                    const statusColor = isExpired ? 'text-slate-500 bg-slate-500/10 border-slate-500/20' : 'text-emerald-500 bg-emerald-500/10 border-emerald-500/20';
+
+                                    return (
+                                        <div key={t.id} style={{ animationDelay: `${index * 50}ms` }} className={`p-5 rounded-3xl border relative flex flex-col justify-between transition-all hover:-translate-y-1 hover:shadow-xl animate-in fade-in slide-in-from-bottom-4 fill-mode-both ${isDark ? 'bg-slate-900 shadow-black/20' : 'bg-white shadow-gray-200/50'} ${isExpired ? 'border-dashed border-gray-500/40 opacity-75 grayscale-[0.5] hover:grayscale-0' : (isDark ? 'border-emerald-500/30 shadow-[0_0_15px_rgba(16,185,129,0.05)]' : 'border-emerald-400/50 shadow-[0_0_15px_rgba(16,185,129,0.15)]')} ${isLateStatus ? '!ring-2 !ring-red-500/50 !border-red-500/50' : ''}`}>
+                                            {isLateStatus && <span className="absolute top-0 right-0 bg-red-500 text-white text-[10px] font-bold px-3 py-1 rounded-bl-2xl rounded-tr-3xl shadow-lg shadow-red-500/30 uppercase tracking-widest z-10">Due: {formatCurrency(dueAmount)}</span>}
+                                            
+                                            <div className="flex items-center gap-4 mb-5 cursor-pointer group" onClick={()=>{setSelectedTenant(t); setModalMode('details');}}>
+                                                <div className={`w-14 h-14 shrink-0 rounded-2xl flex items-center justify-center font-bold text-white text-xl shadow-lg group-hover:scale-105 transition-transform ${isExpired ? 'bg-slate-500 shadow-slate-500/20' : 'bg-gradient-to-br from-emerald-500 to-teal-500 shadow-emerald-500/20'}`}>{t.name[0]}</div>
+                                                <div className="overflow-hidden">
+                                                    <p className="font-bold text-lg truncate group-hover:text-indigo-500 transition-colors flex items-center gap-2">
+                                                        {t.name}
+                                                        <span className={`text-[8px] px-1.5 py-0.5 rounded border uppercase tracking-widest shrink-0 ${statusColor}`}>{statusText}</span>
+                                                    </p>
+                                                    <p className="text-[10px] font-bold opacity-50 uppercase tracking-widest mt-0.5">{t.floor}, {t.unit}</p>
+                                                </div>
+                                            </div>
+
+                                            <div className="text-xs opacity-70 space-y-3 mb-6 bg-slate-500/5 p-3 rounded-xl">
+                                                <div className="flex items-center gap-3 font-medium"><Phone size={14} className="text-indigo-400"/> <span>{t.mobile || 'No Mobile'}</span></div>
+                                                <div className="flex items-center gap-3 font-medium"><MapPin size={14} className="text-purple-400"/> <span className="truncate">{t.address || 'No Address'}</span></div>
+                                                <div className="flex items-center gap-3 font-medium"><Calendar size={14} className="text-emerald-400"/> <span>{formatDate(displayStart)} - {formatDate(displayEnd)}</span></div>
+                                            </div>
+
+                                            <div className="flex justify-between items-end pt-4 border-t border-slate-700/10">
+                                                <div className="flex gap-2">
+                                                    <button onClick={() => handleEditTenant(t)} className="p-2.5 text-indigo-500 bg-indigo-500/10 rounded-xl hover:bg-indigo-500 hover:text-white transition-colors" title="Edit"><Edit2 size={16} /></button>
+                                                    <button onClick={() => requestDeleteTenant(t.id)} className="p-2.5 text-red-500 bg-red-500/10 rounded-xl hover:bg-red-500 hover:text-white transition-colors" title="Delete"><Trash2 size={16} /></button>
+                                                </div>
+                                                <div className="text-right">
+                                                    <span className="block text-[10px] font-bold opacity-40 uppercase tracking-widest mb-0.5">Mo. Rent</span>
+                                                    <span className="block text-base font-extrabold">{formatCurrency(getCurrentRent(t))}</span>
+                                                    {t.advanceAmount && <span className="block text-[10px] font-bold mt-1 text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-md inline-block">Adv: {formatCurrency(t.advanceAmount)}</span>}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* VIEW: OWNERS */}
+                    {view === 'owners' && (
+                        !selectedOwner ? (
+                            <div className="space-y-6 max-w-6xl mx-auto animate-in fade-in duration-300">
+                                <div className="flex justify-between items-center">
+                                    <div>
+                                        <h2 className="text-3xl font-extrabold tracking-tight">Owners Management</h2>
+                                        <p className="text-sm opacity-60 font-medium">Manage property stakeholders and ledgers.</p>
+                                    </div>
+                                    <button onClick={()=>{setModalMode('add_owner');}} className="bg-gradient-to-r from-indigo-600 to-purple-600 text-white p-3 rounded-xl shadow-lg shadow-indigo-600/30 hover:shadow-indigo-600/50 transition-all hover:-translate-y-0.5"><Plus size={24} strokeWidth={2.5}/></button>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                                    {owners.map((owner, index) => (
+                                        <div 
+                                            key={owner.id} 
+                                            style={{ animationDelay: `${index * 50}ms` }}
+                                            onClick={() => setSelectedOwner(owner)}
+                                            className={`p-6 rounded-3xl border cursor-pointer flex flex-col justify-between transition-all hover:-translate-y-1 hover:shadow-xl animate-in fade-in slide-in-from-bottom-4 fill-mode-both group ${isDark ? 'bg-slate-900 border-slate-700/50 shadow-black/20' : 'bg-white border-gray-200 shadow-gray-200/50'}`}
+                                        >
+                                            <div>
+                                                <div className="flex justify-between items-start mb-5">
+                                                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-500 flex items-center justify-center text-white font-bold text-xl shadow-lg shadow-amber-500/20 group-hover:scale-105 transition-transform">{owner.name[0]}</div>
+                                                    <button onClick={(e) => {e.stopPropagation(); requestDeleteOwner(owner.id);}} className="text-red-400 bg-red-400/10 hover:bg-red-500 hover:text-white p-2 rounded-xl transition-colors"><Trash2 size={16} /></button>
+                                                </div>
+                                                <h3 className="font-extrabold text-xl mb-1 group-hover:text-amber-500 transition-colors">{owner.name}</h3>
+                                                <p className="text-[10px] font-bold opacity-40 uppercase tracking-widest mb-4">View Ledger <ArrowLeft size={10} className="inline rotate-180 mb-0.5" /></p>
+                                            </div>
+                                            <div className="text-xs opacity-80 pt-4 border-t border-slate-700/10">
+                                                <p className="mb-2 font-bold opacity-50 uppercase tracking-widest text-[10px]">Owned Properties:</p>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {owner.floorIds.map(fId => {
+                                                        const f = floors.find(fl => fl.id === fId);
+                                                        return f ? <span key={fId} className="bg-indigo-500/10 text-indigo-500 font-bold px-2 py-1 rounded-md border border-indigo-500/20 text-[10px]">{f.name}</span> : null;
+                                                    })}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                    {owners.length === 0 && <div className="col-span-full py-20 text-center opacity-40 font-bold text-lg border-2 border-dashed rounded-3xl">No Owners configured.</div>}
+                                </div>
+                            </div>
+                        ) : (
+                            // OWNER FINANCE DASHBOARD
+                            <div className="space-y-6 max-w-5xl mx-auto animate-in fade-in slide-in-from-right-8 duration-300">
+                                <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-slate-700/10 pb-6">
+                                    <button onClick={() => setSelectedOwner(null)} className="p-3 rounded-full hover:bg-slate-800/10 dark:hover:bg-slate-800 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-sm transition-transform hover:-translate-x-1 shrink-0 self-start"><ArrowLeft size={20} strokeWidth={2.5}/></button>
+                                    <div>
+                                        <h2 className="text-3xl font-extrabold tracking-tight">{selectedOwner.name}'s Ledger</h2>
+                                        <p className="text-sm font-medium opacity-60 uppercase tracking-widest mt-1">Financial Overview & History</p>
+                                    </div>
+                                    <div className="sm:ml-auto mt-4 sm:mt-0">
+                                        <button onClick={() => setModalMode('add_transaction')} className="w-full sm:w-auto bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white px-5 py-3 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 font-bold transition-all active:scale-95"><Plus size={18} strokeWidth={3} /> Record Transaction</button>
+                                    </div>
+                                </div>
+
+                                {/* BALANCE CARD */}
+                                <div className={`p-8 rounded-3xl border shadow-xl relative overflow-hidden ${isDark ? 'bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 border-slate-700/50' : 'bg-gradient-to-br from-indigo-50 via-white to-gray-50 border-white'}`}>
+                                    <div className="absolute -right-10 -bottom-10 opacity-5 dark:opacity-10"><Wallet size={200} /></div>
+                                    <div className="flex items-center gap-3 mb-4 text-indigo-500 dark:text-indigo-400">
+                                        <Wallet size={24} strokeWidth={2.5} />
+                                        <span className="text-sm font-extrabold uppercase tracking-widest">Net Current Balance</span>
+                                    </div>
+                                    <p className={`text-5xl md:text-6xl font-black tracking-tighter ${calculateOwnerBalance(selectedOwner.id) >= 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-red-500 dark:text-red-400'}`}>
+                                        <AnimatedNumber value={calculateOwnerBalance(selectedOwner.id)} formatter={formatCurrency} />
+                                    </p>
+                                </div>
+
+                                {/* TRANSACTIONS TABLE */}
+                                <div className={`rounded-3xl border shadow-lg overflow-hidden ${isDark ? 'bg-slate-900/80 border-slate-700/50 backdrop-blur-xl' : 'bg-white/80 border-gray-200 backdrop-blur-xl'}`}>
+                                    <div className="p-5 border-b border-gray-700/10 flex items-center gap-3">
+                                        <div className="p-1.5 bg-indigo-500/10 text-indigo-500 rounded-lg"><TrendingUp size={18} strokeWidth={2.5}/></div>
+                                        <span className="font-bold text-lg">Transaction History</span>
+                                    </div>
+                                    <div className="overflow-x-auto max-h-[500px] hide-scrollbar">
+                                        <table className="w-full text-left text-sm relative">
+                                            <thead className={`text-[10px] font-extrabold uppercase tracking-wider sticky top-0 z-10 backdrop-blur-xl shadow-sm ${isDark ? 'bg-slate-900/95 text-slate-400 border-b border-slate-700' : 'bg-white/95 text-gray-500 border-b border-gray-200'}`}>
+                                                <tr>
+                                                    <th className="p-5">Date</th>
+                                                    <th className="p-5">Purpose</th>
+                                                    <th className="p-5">Type</th>
+                                                    <th className="p-5 text-right">Amount</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-gray-700/5">
+                                                {transactions.filter(t => t.ownerId === selectedOwner.id).length > 0 ? (
+                                                    transactions.filter(t => t.ownerId === selectedOwner.id)
+                                                    .sort((a,b) => new Date(b.date) - new Date(a.date))
+                                                    .map(t => (
+                                                        <tr key={t.id} className={`transition-colors font-medium ${isDark ? 'hover:bg-slate-800/50 even:bg-slate-800/20' : 'hover:bg-indigo-50/50 even:bg-gray-50/50'}`}>
+                                                            <td className="p-5 opacity-60 text-xs">{formatDate(t.date)}</td>
+                                                            <td className="p-5 text-sm">{t.purpose}</td>
+                                                            <td className="p-5">
+                                                                <span className={`px-3 py-1.5 rounded-lg text-[10px] font-extrabold uppercase tracking-widest border ${t.type === 'CREDIT' ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20 dark:text-emerald-400' : 'bg-red-500/10 text-red-600 border-red-500/20 dark:text-red-400'}`}>
+                                                                    {t.type}
+                                                                </span>
+                                                            </td>
+                                                            <td className={`p-5 text-right font-extrabold text-base ${t.type === 'CREDIT' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                                                                {t.type === 'CREDIT' ? '+' : '-'}{formatCurrency(t.amount)}
+                                                            </td>
+                                                        </tr>
+                                                    ))
+                                                ) : (
+                                                    <tr><td colSpan="4" className="p-16 text-center opacity-30 font-bold text-lg">No transactions found.</td></tr>
+                                                )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        )
+                    )}
+
+                    {/* VIEW: HDFC BANK */}
+                    {view === 'bank' && (
+                        <div className="space-y-6 max-w-6xl mx-auto animate-in fade-in duration-300">
+                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                                <div>
+                                    <h2 className="text-3xl font-extrabold tracking-tight flex items-center gap-3"><Landmark className="text-blue-500" size={32}/> HDFC Bank Overview</h2>
+                                    <p className="text-sm opacity-60 font-medium mt-1">Manage corporate bank accounts, stakeholder contributions, and transactions.</p>
+                                </div>
+                            </div>
+
+                            {/* Total Bank Balance */}
+                            <div className={`p-8 rounded-3xl border shadow-xl relative overflow-hidden ${isDark ? 'bg-gradient-to-br from-blue-900/40 to-slate-900 border-blue-500/30' : 'bg-gradient-to-br from-blue-50 to-white border-blue-200'}`}>
+                                <div className="absolute -right-10 -bottom-10 opacity-5 dark:opacity-10 text-blue-500"><Landmark size={200} /></div>
+                                <div className="flex items-center gap-3 mb-2 text-blue-600 dark:text-blue-400">
+                                    <Wallet size={24} strokeWidth={2.5} />
+                                    <span className="text-sm font-extrabold uppercase tracking-widest">Total HDFC Bank Balance</span>
+                                </div>
+                                <p className={`text-5xl md:text-6xl font-black tracking-tighter ${calculateTotalBankBalance() >= 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-red-500 dark:text-red-400'}`}>
+                                    <AnimatedNumber value={calculateTotalBankBalance()} formatter={formatCurrency} />
+                                </p>
+                            </div>
+
+                            {/* Bank Stakeholders */}
+                            <div className="space-y-4">
+                                <div className="flex justify-between items-center">
+                                    <h3 className="font-bold text-lg flex items-center gap-2"><Users size={20} className="text-indigo-500"/> Account Stakeholders</h3>
+                                    <button onClick={() => setModalMode('add_bank_user')} className="text-sm bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500 hover:text-white px-4 py-2 rounded-xl transition-colors font-bold flex items-center gap-2"><Plus size={16}/> Add User</button>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                                    {bankUsers.map(user => {
+                                        const bal = calculateBankUserBalance(user.id);
+                                        return (
+                                        <div key={user.id} className={`p-5 rounded-2xl border transition-all hover:-translate-y-1 shadow-sm ${isDark ? 'bg-slate-900 border-slate-700/50' : 'bg-white border-gray-200'}`}>
+                                            <div className="flex items-center gap-3 mb-3">
+                                                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-500 to-purple-500 flex items-center justify-center text-white font-bold">{user.name[0]}</div>
+                                                <p className="font-bold text-base truncate">{user.name}</p>
+                                            </div>
+                                            <p className="text-[10px] font-bold opacity-50 uppercase tracking-widest mb-1">Personal Contribution</p>
+                                            <p className={`text-2xl font-extrabold ${bal >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>{formatCurrency(bal)}</p>
+                                        </div>
+                                    )})}
+                                    {bankUsers.length === 0 && <div className="col-span-full p-8 text-center border-2 border-dashed rounded-2xl opacity-40 font-bold">No stakeholders added yet.</div>}
+                                </div>
+                            </div>
+
+                            {/* Bank Transactions */}
+                            <div className={`rounded-3xl border shadow-lg overflow-hidden ${isDark ? 'bg-slate-900/80 border-slate-700/50 backdrop-blur-xl' : 'bg-white/80 border-gray-200 backdrop-blur-xl'}`}>
+                                <div className="p-5 border-b border-gray-700/10 flex justify-between items-center">
+                                    <div className="flex items-center gap-3">
+                                        <div className="p-1.5 bg-blue-500/10 text-blue-500 rounded-lg"><Activity size={18} strokeWidth={2.5}/></div>
+                                        <span className="font-bold text-lg">HDFC Transaction Ledger</span>
+                                    </div>
+                                    <button onClick={() => setModalMode('add_bank_transaction')} className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white px-4 py-2 rounded-xl flex items-center gap-2 shadow-lg shadow-emerald-500/25 font-bold transition-all active:scale-95 text-sm"><Plus size={16}/> New Transaction</button>
+                                </div>
+                                <div className="overflow-x-auto max-h-[500px] hide-scrollbar">
+                                    <table className="w-full text-left text-sm relative">
+                                        <thead className={`text-[10px] font-extrabold uppercase tracking-wider sticky top-0 z-10 backdrop-blur-xl shadow-sm ${isDark ? 'bg-slate-900/95 text-slate-400 border-b border-slate-700' : 'bg-white/95 text-gray-500 border-b border-gray-200'}`}>
+                                            <tr>
+                                                <th className="p-5">Date</th>
+                                                <th className="p-5">Stakeholder</th>
+                                                <th className="p-5">Description</th>
+                                                <th className="p-5">Type</th>
+                                                <th className="p-5 text-right">Amount</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-gray-700/5">
+                                            {bankTransactions.length > 0 ? (
+                                                bankTransactions.sort((a,b) => new Date(b.date) - new Date(a.date)).map(t => {
+                                                    const user = bankUsers.find(u => u.id === t.bankUserId);
+                                                    return (
+                                                    <tr key={t.id} className={`transition-colors font-medium ${isDark ? 'hover:bg-slate-800/50 even:bg-slate-800/20' : 'hover:bg-indigo-50/50 even:bg-gray-50/50'}`}>
+                                                        <td className="p-5 opacity-60 text-xs">{formatDate(t.date)}</td>
+                                                        <td className="p-5 text-sm font-bold flex items-center gap-2"><Users size={14} className="opacity-40"/>{user?.name || 'Unknown'}</td>
+                                                        <td className="p-5 text-sm opacity-80">{t.purpose}</td>
+                                                        <td className="p-5">
+                                                            <span className={`px-2.5 py-1 rounded-md text-[10px] font-extrabold uppercase tracking-widest border ${t.type === 'CREDIT' ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20 dark:text-emerald-400' : 'bg-red-500/10 text-red-600 border-red-500/20 dark:text-red-400'}`}>
+                                                                {t.type}
+                                                            </span>
+                                                        </td>
+                                                        <td className={`p-5 text-right font-extrabold text-base ${t.type === 'CREDIT' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                                                            {t.type === 'CREDIT' ? '+' : '-'}{formatCurrency(t.amount)}
+                                                        </td>
+                                                    </tr>
+                                                )})
+                                            ) : (
+                                                <tr><td colSpan="5" className="p-16 text-center opacity-30 font-bold text-lg">No HDFC transactions found.</td></tr>
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ADMIN VIEW */}
+                    {view === 'admin' && currentUser.role === 'admin' && (
+                        <div className="space-y-6 max-w-3xl mx-auto animate-in fade-in duration-300">
+                            <div className="flex justify-between items-center bg-gradient-to-r from-indigo-600 to-purple-600 p-6 rounded-3xl text-white shadow-xl">
+                                <div>
+                                    <h2 className="text-2xl font-extrabold tracking-tight">Admin Console</h2>
+                                    <p className="text-sm opacity-80 font-medium mt-1">System user management.</p>
+                                </div>
+                                <button onClick={()=>{setModalMode('add_user');}} className="bg-white/20 hover:bg-white/30 backdrop-blur-md text-white px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 transition-all"><UserPlus size={18}/> New User</button>
+                            </div>
+                            <div className={`rounded-3xl border shadow-lg overflow-hidden ${isDark ? 'bg-slate-900/80 border-slate-700/50 backdrop-blur-xl' : 'bg-white/80 border-gray-200 backdrop-blur-xl'}`}>
+                                {users.map(u => (
+                                    <div key={u.id} className="p-5 border-b border-gray-700/10 flex justify-between items-center transition-colors hover:bg-slate-800/10">
+                                        <div className="flex items-center gap-4">
+                                            <div className="w-12 h-12 rounded-xl bg-indigo-500/10 flex items-center justify-center text-indigo-500 font-bold text-lg border border-indigo-500/20">{u.name[0]}</div>
+                                            <div>
+                                                <p className="font-extrabold text-base flex items-center gap-2">{u.name} <span className={`text-[9px] px-2 py-0.5 rounded-md text-white uppercase tracking-widest ${u.role === 'admin' ? 'bg-red-500' : 'bg-slate-500'}`}>{u.role}</span></p>
+                                                <p className="text-xs font-mono opacity-50 mt-1">@{u.username}</p>
+                                            </div>
+                                        </div>
+                                        {u.username !== 'admin' && <button onClick={()=>{setUsers(users.filter(x=>x.id!==u.id)); showToast('User removed', 'error');}} className="text-red-500 bg-red-500/10 p-3 rounded-xl hover:bg-red-500 hover:text-white transition-colors"><Trash2 size={18}/></button>}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </main>
+
+                {modalMode && (
+                    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-end md:items-center justify-center p-0 md:p-4 animate-in fade-in duration-300">
+                        <div className={`w-full ${modalMode === 'details' ? 'md:max-w-5xl' : 'md:max-w-md'} max-h-[90vh] flex flex-col rounded-t-3xl md:rounded-3xl shadow-2xl ${isDark ? 'bg-slate-900 border border-slate-700/50' : 'bg-white border border-gray-200'}`}>
+                            
+                            {/* MODAL HEADER */}
+                            <div className="p-6 border-b border-gray-700/10 flex justify-between items-center shrink-0">
+                                <h3 className="font-extrabold text-xl capitalize flex items-center gap-3">
+                                     {modalMode === 'details' ? 'Lease Ledger' : modalMode.replace('_', ' ')}
+                                </h3>
+                                <div className="flex items-center gap-3">
+                                    {modalMode === 'details' && (
+                                        <>
+                                            <div className="relative">
+                                                <button onClick={handleGlobalAddClick} className="bg-indigo-600 text-white px-4 py-2 rounded-xl shadow-lg hover:bg-indigo-700 transition-all active:scale-95 flex items-center gap-2 font-bold text-sm">
+                                                    <Plus size={16} strokeWidth={3}/> Add Record
+                                                </button>
+                                                {showMonthSelector && (
+                                                    <div className="absolute top-full right-0 mt-2 z-50 w-48 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden animate-in slide-in-from-top-2 duration-200">
+                                                        <div className="p-3 bg-indigo-50 dark:bg-slate-700/50 border-b border-gray-100 dark:border-slate-700 text-[10px] font-bold uppercase tracking-widest opacity-60">Select Month</div>
+                                                        <div className="max-h-60 overflow-y-auto">
+                                                            {getMonthsList(selectedYear).filter(m => !records.some(r => r.tenantId === selectedTenant.id && r.month === m)).map(m => (
+                                                                <button key={m} onClick={() => { 
+                                                                    const [mName, yStr] = m.split(' ');
+                                                                    const targetDate = new Date(Number(yStr), new Date(`${mName} 1, 2000`).getMonth(), 1);
+                                                                    setEditingMonth(m); 
+                                                                    setEditRecordState({ ...INITIAL_RECORD_STATE, rent: getRentForDate(selectedTenant, targetDate), date: new Date().toISOString().split('T')[0] }); 
+                                                                    setShowMonthSelector(false); 
+                                                                }} className="w-full text-left px-4 py-3 text-sm font-semibold hover:bg-indigo-50 dark:hover:bg-slate-700 transition-colors border-b border-gray-700/5 last:border-0">{m}</button>
+                                                            ))}
+                                                            {getMonthsList(selectedYear).filter(m => !records.some(r => r.tenantId === selectedTenant.id && r.month === m)).length === 0 && <div className="p-4 text-xs font-bold text-center opacity-40">All Caught Up!</div>}
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <div className="w-[100px]">
+                                                <CustomSelect isDark={isDark} value={selectedYear} options={availableYears.map(y=>({value:y, label:y}))} onChange={y=>setSelectedYear(Number(y))} label="Year"/>
+                                            </div>
+                                        </>
+                                    )}
+                                    <button onClick={handleCloseModal} className={`p-2 rounded-full transition-transform hover:rotate-90 hover:bg-red-500 hover:text-white ${isDark ? 'bg-slate-800' : 'bg-gray-100'}`}><X size={20}/></button>
+                                </div>
+                            </div>
+
+                            {/* MODAL CONTENT */}
+                            <div className="p-6 overflow-y-auto flex-1 hide-scrollbar">
+                                {modalMode === 'details' && selectedTenant && (
+                                    <div className="space-y-6">
+                                        <div className="flex flex-col md:flex-row gap-6 items-center justify-between bg-indigo-500/5 p-6 rounded-3xl border border-indigo-500/10">
+                                            <div className="flex items-center gap-5">
+                                                <div className="w-20 h-20 bg-gradient-to-tr from-indigo-500 to-purple-500 rounded-2xl flex items-center justify-center text-3xl font-black text-white shadow-xl shadow-indigo-500/30">{selectedTenant.name[0]}</div>
+                                                <div>
+                                                    <h2 className="text-2xl font-extrabold">{selectedTenant.name}</h2>
+                                                    <div className="flex gap-2 mt-2">
+                                                        <span className="text-[10px] font-bold px-2 py-1 rounded border border-indigo-500/20 text-indigo-500 bg-indigo-500/10 uppercase tracking-widest">{selectedTenant.floor}</span>
+                                                        <span className="text-[10px] font-bold px-2 py-1 rounded border border-purple-500/20 text-purple-500 bg-purple-500/10 uppercase tracking-widest">{selectedTenant.unit}</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div className="flex gap-4 w-full md:w-auto">
+                                                <div className={`flex-1 md:w-32 p-4 rounded-2xl border flex flex-col justify-center items-center text-center shadow-sm ${isDark ? 'border-slate-700 bg-slate-800/50' : 'border-gray-200 bg-white'}`}>
+                                                    <p className="opacity-50 text-[10px] uppercase font-bold tracking-widest mb-1">Advance</p>
+                                                    <p className="font-extrabold text-xl">{formatCurrency(selectedTenant.advanceAmount)}</p>
+                                                </div>
+                                                <div className={`flex-1 md:w-32 p-4 rounded-2xl border flex flex-col justify-center items-center text-center shadow-sm ${isDark ? 'border-emerald-500/20 bg-emerald-500/5' : 'border-emerald-200 bg-emerald-50'}`}>
+                                                    <p className="text-emerald-600 dark:text-emerald-400 text-[10px] uppercase font-bold tracking-widest mb-1">Total {selectedYear}</p>
+                                                    <p className="text-emerald-600 dark:text-emerald-400 font-black text-xl"><AnimatedNumber value={calculateYearTotal(selectedTenant.id, selectedYear)} formatter={formatCurrency} /></p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div className="overflow-hidden rounded-2xl border border-gray-700/10 shadow-lg relative max-h-[50vh] flex flex-col">
+                                            <div className="overflow-y-auto flex-1 hide-scrollbar">
+                                                <table className="w-full text-left relative">
+                                                    <thead className={`text-[10px] font-black tracking-widest uppercase sticky top-0 z-10 backdrop-blur-xl shadow-sm ${isDark ? 'bg-slate-900/95 text-slate-400 border-b border-slate-700' : 'bg-white/95 text-gray-500 border-b border-gray-200'}`}>
+                                                        <tr><th className="p-4">Month</th><th className="p-4">Rent</th><th className="p-4">Elec.</th><th className="p-4">Water</th><th className="p-4">Meter</th><th className="p-4">Mode</th><th className="p-4">Date</th><th className="p-4 text-right">Action</th></tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-gray-700/5">
+                                                        {getMonthsList(selectedYear).map(month => (<MonthlyRecordRow key={month} month={month} record={records.find(r => r.tenantId === selectedTenant.id && r.month === month)} onSave={saveRecord} onEdit={handleEditRow} onDelete={requestDeleteRecord} isDark={isDark} isEditing={editingMonth === month} editState={editRecordState} setEditState={setEditRecordState} />))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {modalMode === 'add_tenant' && (
+                                    <div className="space-y-4">
+                                        <FloatingInput label="Full Name" value={formTenant.name} onChange={e=>setFormTenant({...formTenant, name: e.target.value})} isDark={isDark} />
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <FloatingInput label="Mobile" value={formTenant.mobile} onChange={e=>setFormTenant({...formTenant, mobile: e.target.value})} isDark={isDark} />
+                                            <FloatingInput label="Monthly Rent ₹" type="number" value={formTenant.rentAmount} onChange={e=>setFormTenant({...formTenant, rentAmount: e.target.value})} isDark={isDark} />
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <FloatingInput label="Security Advance ₹" type="number" value={formTenant.advanceAmount} onChange={e=>setFormTenant({...formTenant, advanceAmount: e.target.value})} isDark={isDark} />
+                                            <div className="hidden"></div> 
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <CustomSelect 
+                                                isDark={isDark} label="Allocated Floor" value={formTenant.floor} 
+                                                options={[...floors.map(f=>({value: f.name, label: f.name})), {value: 'EXPIRED', label: 'EXPIRED (History)', className: 'text-red-500'}]}
+                                                onChange={val => {
+                                                    if (val === 'EXPIRED') setFormTenant({...formTenant, floor: 'EXPIRED', unit: 'N/A'});
+                                                    else { const sf = floors.find(f => f.name === val); setFormTenant({...formTenant, floor: val, unit: sf ? sf.units[0] : ''}); }
+                                                }}
+                                            />
+                                            <CustomSelect 
+                                                isDark={isDark} label="Allocated Unit" value={formTenant.unit} disabled={formTenant.floor === 'EXPIRED'}
+                                                options={formTenant.floor === 'EXPIRED' ? [{value: 'N/A', label: 'N/A'}] : (floors.find(f=>f.name===formTenant.floor)?.units.map(u=>({value:u, label:u})) || [])}
+                                                onChange={val => setFormTenant({...formTenant, unit: val})}
+                                            />
+                                        </div>
+                                        <FloatingInput multiline label="Permanent Address" value={formTenant.address} onChange={e=>setFormTenant({...formTenant, address: e.target.value})} isDark={isDark} />
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <FloatingInput label="Lease Start Date" type="date" value={formTenant.leaseStart} onChange={e=>setFormTenant({...formTenant, leaseStart: e.target.value})} isDark={isDark} />
+                                            <FloatingInput label="Lease End Date" type="date" value={formTenant.leaseEnd} onChange={e=>setFormTenant({...formTenant, leaseEnd: e.target.value})} isDark={isDark} />
+                                        </div>
+
+                                        <div className="border-t border-slate-700/10 pt-4 mt-4">
+                                            <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-3 ml-2">Rent History / Revisions</p>
+                                            {(formTenant.rentRevisions || []).map((rev, idx) => (
+                                                <div key={idx} className="flex gap-3 mb-3 items-center bg-slate-500/5 p-2 rounded-xl border border-slate-500/10">
+                                                    <FloatingInput label="Effective From" type="month" value={rev.effectiveDate} onChange={(e) => {
+                                                        const newRevs = [...(formTenant.rentRevisions || [])];
+                                                        newRevs[idx].effectiveDate = e.target.value;
+                                                        setFormTenant({...formTenant, rentRevisions: newRevs});
+                                                    }} isDark={isDark} />
+                                                    <FloatingInput label="New Rent ₹" type="number" value={rev.amount} onChange={(e) => {
+                                                        const newRevs = [...(formTenant.rentRevisions || [])];
+                                                        newRevs[idx].amount = e.target.value;
+                                                        setFormTenant({...formTenant, rentRevisions: newRevs});
+                                                    }} isDark={isDark} />
+                                                    <button onClick={() => {
+                                                        const newRevs = [...(formTenant.rentRevisions || [])];
+                                                        newRevs.splice(idx, 1);
+                                                        setFormTenant({...formTenant, rentRevisions: newRevs});
+                                                    }} className="text-red-500 p-3 hover:bg-red-500/10 rounded-xl transition-colors shrink-0"><Trash2 size={16}/></button>
+                                                </div>
+                                            ))}
+                                            <button onClick={() => setFormTenant({...formTenant, rentRevisions: [...(formTenant.rentRevisions||[]), { effectiveDate: '', amount: '' }]})} className="w-full text-xs text-indigo-500 font-bold bg-indigo-500/10 hover:bg-indigo-500/20 py-2.5 rounded-xl transition-colors border border-indigo-500/20 flex items-center justify-center gap-2"><Plus size={14}/> Add Rent Revision</button>
+                                        </div>
+
+                                        <button onClick={saveTenant} className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white py-4 rounded-xl font-extrabold mt-4 shadow-lg shadow-indigo-500/20 active:scale-[0.98] transition-all">
+                                            {editingTenantId ? 'Update Tenant Record' : 'Create New Tenant'}
+                                        </button>
+                                    </div>
+                                )}
+
+                                {modalMode === 'add_owner' && (
+                                    <div className="space-y-5">
+                                        <FloatingInput label="Owner Full Name" value={formOwner.name} onChange={e=>setFormOwner({...formOwner, name: e.target.value})} isDark={isDark} />
+                                        <div>
+                                            <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-3 ml-2">Assign Owned Properties</p>
+                                            <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-48 overflow-y-auto p-1`}>
+                                                {floors.map(floor => {
+                                                    const isSelected = formOwner.floorIds.includes(floor.id);
+                                                    return (
+                                                    <div key={floor.id} className={`flex items-center gap-4 p-4 rounded-2xl border cursor-pointer transition-all ${isSelected ? (isDark ? 'bg-indigo-500/20 border-indigo-500 shadow-sm' : 'bg-indigo-50 border-indigo-500 shadow-sm') : (isDark ? 'bg-slate-800/50 border-slate-700 hover:bg-slate-800' : 'bg-gray-50 border-gray-200 hover:bg-gray-100')}`} onClick={() => { const ids = isSelected ? formOwner.floorIds.filter(id => id !== floor.id) : [...formOwner.floorIds, floor.id]; setFormOwner({...formOwner, floorIds: ids}); }}>
+                                                        <div className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${isSelected ? 'bg-indigo-500 text-white' : 'bg-gray-300 dark:bg-slate-600 text-transparent'}`}>
+                                                            <Check size={14} strokeWidth={3} />
+                                                        </div>
+                                                        <span className={`font-bold ${isSelected ? 'text-indigo-600 dark:text-indigo-400' : ''}`}>{floor.name}</span>
+                                                    </div>
+                                                )})}
+                                            </div>
+                                        </div>
+                                        <button onClick={saveOwner} className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white py-4 rounded-xl font-extrabold mt-4 shadow-lg shadow-indigo-500/20 active:scale-[0.98] transition-all">Save Owner Profile</button>
+                                    </div>
+                                )}
+
+                                {modalMode === 'add_transaction' && (
+                                    <div className="space-y-4">
+                                        <FloatingInput label="Description / Purpose (e.g. Roof Repair)" value={formTransaction.purpose} onChange={e=>setFormTransaction({...formTransaction, purpose: e.target.value})} isDark={isDark} />
+                                        <div className="grid grid-cols-2 gap-4 z-50">
+                                            <CustomSelect isDark={isDark} label="Transaction Type" value={formTransaction.type} options={[{value:'DEBIT', label:'Expense / Debit (-)'}, {value:'CREDIT', label:'Income / Credit (+)'}]} onChange={val=>setFormTransaction({...formTransaction, type: val})} />
+                                            <FloatingInput label="Amount ₹" type="number" value={formTransaction.amount} onChange={e=>setFormTransaction({...formTransaction, amount: e.target.value})} isDark={isDark} />
+                                        </div>
+                                        <FloatingInput label="Transaction Date" type="date" value={formTransaction.date} onChange={e=>setFormTransaction({...formTransaction, date: e.target.value})} isDark={isDark} />
+                                        <button onClick={saveTransaction} className={`w-full py-4 rounded-xl font-extrabold mt-4 text-white shadow-lg active:scale-[0.98] transition-all ${formTransaction.type === 'DEBIT' ? 'bg-gradient-to-r from-red-500 to-rose-600 shadow-red-500/20 hover:from-red-400 hover:to-rose-500' : 'bg-gradient-to-r from-emerald-500 to-teal-500 shadow-emerald-500/20 hover:from-emerald-400 hover:to-teal-400'}`}>Post Transaction</button>
+                                    </div>
+                                )}
+
+                                {modalMode === 'add_user' && (
+                                    <div className="space-y-4">
+                                        <FloatingInput label="Full Name" value={formUser.name} onChange={e=>setFormUser({...formUser, name: e.target.value})} isDark={isDark} />
+                                        <FloatingInput label="Username" value={formUser.username} onChange={e=>setFormUser({...formUser, username: e.target.value})} isDark={isDark} />
+                                        <FloatingInput label="Password" value={formUser.password} onChange={e=>setFormUser({...formUser, password: e.target.value})} isDark={isDark} />
+                                        <CustomSelect isDark={isDark} label="System Role" value={formUser.role} options={[{value:'admin', label:'Administrator'}, {value:'viewer', label:'Read-Only Viewer'}]} onChange={val=>setFormUser({...formUser, role: val})} />
+                                        <button onClick={saveUser} className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 text-white py-4 rounded-xl font-extrabold mt-4 shadow-lg shadow-indigo-500/20 active:scale-[0.98] transition-all">Provision User</button>
+                                    </div>
+                                 )}
+
+                                {modalMode === 'add_bank_user' && (
+                                    <div className="space-y-4">
+                                        <p className="text-sm opacity-60 font-medium mb-2">Add a stakeholder who contributes or withdraws from the HDFC Bank account.</p>
+                                        <FloatingInput label="Stakeholder Name" value={formBankUser.name} onChange={e=>setFormBankUser({...formBankUser, name: e.target.value})} isDark={isDark} />
+                                        <button onClick={saveBankUser} className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 text-white py-4 rounded-xl font-extrabold mt-4 shadow-lg shadow-indigo-500/20 active:scale-[0.98] transition-all">Add Bank User</button>
+                                    </div>
+                                )}
+
+                                {modalMode === 'add_bank_transaction' && (
+                                    <div className="space-y-4">
+                                        <CustomSelect 
+                                            isDark={isDark} 
+                                            label="Select Stakeholder" 
+                                            value={formBankTxn.bankUserId} 
+                                            options={bankUsers.map(u => ({ value: u.id, label: u.name }))} 
+                                            onChange={val => setFormBankTxn({...formBankTxn, bankUserId: val})} 
+                                        />
+                                        <FloatingInput label="Transaction Description" value={formBankTxn.purpose} onChange={e=>setFormBankTxn({...formBankTxn, purpose: e.target.value})} isDark={isDark} />
+                                        <div className="grid grid-cols-2 gap-4 z-50">
+                                            <CustomSelect 
+                                                isDark={isDark} 
+                                                label="Transaction Type" 
+                                                value={formBankTxn.type} 
+                                                options={[{value:'CREDIT', label:'Deposit / Credit (+)'}, {value:'DEBIT', label:'Withdrawal / Debit (-)'}]} 
+                                                onChange={val=>setFormBankTxn({...formBankTxn, type: val})} 
+                                            />
+                                            <FloatingInput label="Amount ₹" type="number" value={formBankTxn.amount} onChange={e=>setFormBankTxn({...formBankTxn, amount: e.target.value})} isDark={isDark} />
+                                        </div>
+                                        <FloatingInput label="Date" type="date" value={formBankTxn.date} onChange={e=>setFormBankTxn({...formBankTxn, date: e.target.value})} isDark={isDark} />
+                                        <button onClick={saveBankTransaction} className={`w-full py-4 rounded-xl font-extrabold mt-4 text-white shadow-lg active:scale-[0.98] transition-all ${formBankTxn.type === 'DEBIT' ? 'bg-gradient-to-r from-red-500 to-rose-600 shadow-red-500/20 hover:from-red-400 hover:to-rose-500' : 'bg-gradient-to-r from-emerald-500 to-teal-500 shadow-emerald-500/20 hover:from-emerald-400 hover:to-teal-400'}`}>
+                                            Post Bank Transaction
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        // Render Application
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
